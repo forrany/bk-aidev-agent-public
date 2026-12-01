@@ -11,7 +11,7 @@
           zIndex: SELECTION_Z_INDEX,
           '--selection-z-index': SELECTION_Z_INDEX,
         }"
-        @mousedown.stop
+        @mousedown.prevent.stop
       >
         <div class="ai-selection-popover-content">
           <slot :shortcuts="displayShortcuts">
@@ -180,6 +180,19 @@
     return Boolean(element?.closest('.monaco-editor'));
   };
 
+  const isEditableHost = (element: Element | null): boolean => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) return true;
+    return element instanceof HTMLElement && element.isContentEditable;
+  };
+
+  /**
+   * 关闭气泡时若清掉 document 选区，Chrome 会把 input/textarea 的 selectionStart 置 0，
+   * contenteditable 则会丢掉 caret，表现为光标失焦、必须再点一次才能输入。
+   */
+  const shouldPreserveHostSelection = (selection: Selection | null) => {
+    return selectionTouchesMonaco(selection) || isEditableHost(document.activeElement);
+  };
+
   const hidePopover = () => {
     if (!visible.value) return;
     visible.value = false;
@@ -261,7 +274,8 @@
     }
     const text = selectedSelection.value?.toString()?.trim();
     if (!text) {
-      closePopover();
+      // 选区折叠（继续输入、光标收起）只收起气泡，不清选区，避免夺走输入框 caret。
+      hidePopover();
       return;
     }
 
@@ -331,7 +345,7 @@
 
   const closePopover = () => {
     if (!visible.value) return;
-    if (!selectionTouchesMonaco(selectedSelection.value)) {
+    if (!shouldPreserveHostSelection(selectedSelection.value)) {
       selectedSelection.value?.removeAllRanges();
     }
     visible.value = false;

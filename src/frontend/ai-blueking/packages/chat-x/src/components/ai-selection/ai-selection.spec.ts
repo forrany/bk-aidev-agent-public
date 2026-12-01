@@ -441,5 +441,124 @@ describe('AiSelection', () => {
       host.remove();
       removeAllRanges.mockRestore();
     });
+
+    it('普通输入框划词后继续输入时不应清掉光标', async () => {
+      const textarea = document.createElement('textarea');
+      textarea.value = 'hello selected world';
+      document.body.appendChild(textarea);
+
+      const selection = window.getSelection();
+      const removeAllRanges = vi.spyOn(selection as Selection, 'removeAllRanges');
+
+      wrapper = mount(AiSelection, {
+        props: {
+          visible: false,
+          shortcuts: [createShortcut('explain', '解释代码')],
+          'onUpdate:visible': (val: boolean) => wrapper.setProps({ visible: val }),
+        },
+        global: {
+          stubs: {
+            Teleport: true,
+          },
+        },
+      });
+
+      const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+      const selectedText = textarea.value.slice(6, 14);
+
+      textarea.focus();
+      textarea.setSelectionRange(6, 14);
+      const getSelectionSpy = vi.spyOn(window, 'getSelection').mockImplementation(() => {
+        const collapsed = textarea.selectionStart === textarea.selectionEnd;
+        return {
+          toString: () => (collapsed ? '' : selectedText),
+          isCollapsed: collapsed,
+          rangeCount: collapsed ? 0 : 1,
+          getRangeAt: () => ({
+            getBoundingClientRect: () =>
+              ({
+                x: 0,
+                y: 0,
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                width: 0,
+                height: 0,
+                toJSON: () => ({}),
+              }) as DOMRect,
+            getClientRects: () => [] as unknown as DOMRectList,
+            commonAncestorContainer: textarea,
+          }),
+          removeAllRanges,
+          anchorNode: textarea,
+        } as unknown as Selection;
+      });
+      vi.spyOn(textarea, 'getBoundingClientRect').mockReturnValue({
+        x: 10,
+        y: 40,
+        left: 10,
+        top: 40,
+        right: 210,
+        bottom: 60,
+        width: 200,
+        height: 20,
+        toJSON: () => ({}),
+      } as DOMRect);
+
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await wait(250);
+      await nextTick();
+
+      expect(wrapper.find('.ai-selection-popover').exists()).toBe(true);
+
+      const caret = textarea.selectionStart + 1;
+      textarea.value = `${textarea.value.slice(0, textarea.selectionStart)}1${textarea.value.slice(textarea.selectionEnd)}`;
+      textarea.setSelectionRange(caret, caret);
+      document.dispatchEvent(new Event('selectionchange'));
+      await wait(350);
+      await nextTick();
+
+      expect(document.activeElement).toBe(textarea);
+      expect(textarea.selectionStart).toBe(caret);
+      expect(textarea.selectionEnd).toBe(caret);
+      expect(removeAllRanges).not.toHaveBeenCalled();
+      expect(wrapper.find('.ai-selection-popover').exists()).toBe(false);
+
+      textarea.remove();
+      getSelectionSpy.mockRestore();
+      removeAllRanges.mockRestore();
+    });
+
+    it('mousedown 气泡时不应抢走输入框焦点', async () => {
+      wrapper = mount(AiSelection, {
+        props: {
+          visible: true,
+          shortcuts: [createShortcut('explain', '解释代码')],
+          'onUpdate:visible': (val: boolean) => wrapper.setProps({ visible: val }),
+        },
+        global: {
+          stubs: {
+            Teleport: true,
+          },
+        },
+      });
+
+      await nextTick();
+      const textarea = document.createElement('textarea');
+      textarea.value = 'keep focus';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.setSelectionRange(2, 2);
+
+      const popover = wrapper.find('.ai-selection-popover');
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      popover.element.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(textarea);
+
+      textarea.remove();
+    });
   });
 });

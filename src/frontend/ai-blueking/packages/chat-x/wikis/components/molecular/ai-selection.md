@@ -114,7 +114,7 @@ AI 划词选择组件，监听用户在页面中的文本选区，在选区附�
 | 窗口失去焦点       | `window.blur`                    |
 | 点击快捷指令       | 触发后立即关闭并清除选区         |
 
-关闭弹窗时，若选区落在 Monaco Editor（`textarea.inputarea`，0.39 及同类实现）上，**不会**调用 `removeAllRanges()`。Monaco 把隐藏 textarea 的选区清成 0 会当成键盘移动，光标会跳到 `1:1`。Monaco 内的划词改用 textarea 自身的 `selectionStart` / `selectionEnd` 定位。
+关闭弹窗时，若当前焦点在可编辑宿主（`input` / `textarea` / `contenteditable`）或 Monaco Editor（`textarea.inputarea`，0.39 及同类实现）上，**不会**调用 `removeAllRanges()`。Chrome 把输入框选区清成 0 会丢掉 caret，表现为必须再点一次才能输入；Monaco 则会把隐藏 textarea 的选区清成 0 当成键盘移动，光标跳到 `1:1`。选区因继续输入而折叠时，只隐藏气泡、不清选区。气泡本身对 `mousedown` 调用 `preventDefault`，点击气泡不会抢走宿主焦点。Monaco 内的划词改用 textarea 自身的 `selectionStart` / `selectionEnd` 定位。
 
 ## 基础用法
 
