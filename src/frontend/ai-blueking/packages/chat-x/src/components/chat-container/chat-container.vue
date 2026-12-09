@@ -259,6 +259,7 @@
               :on-upload="onUpload"
               :placeholder="placeholder"
               :send-disabled-tip="pendingApprovalTipText"
+              :send-while-streaming="sendWhileStreaming"
               :shortcut-id="selectedShortcut?.id"
               :shortcuts="shortcuts"
               :support-upload="supportUpload"
@@ -269,7 +270,17 @@
               @reasoning-effort-change="handleReasoningEffortChange"
               @select-shortcut="handleSelectShortcut"
               @update:model-value="handleUpdateModelValue"
+              @upload-files-change="emits('uploadFilesChange', $event)"
             >
+              <template
+                v-if="$slots['menu-item']"
+                #menu-item="scope"
+              >
+                <slot
+                  name="menu-item"
+                  v-bind="scope"
+                />
+              </template>
               <template #interrupt>
                 <UserQuestionCard
                   v-if="activeUserQuestionInterrupt"
@@ -286,6 +297,11 @@
                 <InputInfoAlert
                   v-if="pendingApprovalTipText"
                   :content="pendingApprovalTipText"
+                />
+                <SteerPendingList
+                  v-if="pendingSteers?.length"
+                  :items="pendingSteers"
+                  :retry-disabled="steerRetryDisabled"
                 />
               </template>
             </ChatInput>
@@ -333,6 +349,8 @@
   import ContentRender from '../chat-content/content-render/content-render.vue';
   import ChatInput, { type ChatInputEmits, type ChatInputProps } from '../chat-input/chat-input.vue';
   import InputInfoAlert from '../chat-input/input-info-alert.vue';
+  import { isComposerSendBlocked } from '../chat-input/send-status';
+  import { type SteerPendingItem, SteerPendingList } from '../chat-input/steer-pending-list';
   import FileArtifactPanel from '../chat-message/assistant-message/message-artifacts/file-artifact-panel.vue';
   import { buildSkipResumePayload, UserQuestionCard } from '../chat-message/interrupt-message/user-question';
   import { getVisibleMessageGroups } from '../chat-message/message-container/get-visible-message-groups';
@@ -383,6 +401,8 @@
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onCustomTabChange?: (tab: CustomTab<CustomBkFlowTabData>) => Promise<any>;
     openingRemark?: string;
+    /** 运行中已提交、尚未被后端吸收的 Agent Steering 指令列表 */
+    pendingSteers?: SteerPendingItem[];
     resizeProps?: ChatContainerResizeProps;
     /** 字号主题档位：small(默认 12px) / normal(14px) */
     size?: AiSizeMode;
@@ -391,7 +411,7 @@
     welcomeTitle?: string;
   };
   const TabPanel = Tab.TabPanel;
-  defineSlots<{
+  const slots = defineSlots<{
     codeHeader: (props: { language: string; token: Token[] }) => null | undefined | VNode;
     default: (props: {
       commonTippyOptions?: AITippyProps;
@@ -411,6 +431,7 @@
     }) => null | undefined | VNode;
     group: (props: { group: MessageGroup }) => unknown;
     interruptQuestion: UserQuestionCardSlots['question'];
+    'menu-item'?: InstanceType<typeof ChatInput>['$slots']['menu-item'];
     message: (props: MessageSlotProps) => null | undefined | VNode;
     welcome: (props: {
       openingRemark: ChatContainerProps['openingRemark'];
@@ -469,6 +490,9 @@
   });
   useGlobalConfig({
     // 消息编辑态会就地渲染 ChatInput，菜单与上传经此下发，避免逐层透传
+    get menuItemSlot() {
+      return slots['menu-item'];
+    },
     menuSources: resolvedMenuSources,
     onDeleteFile: file => emits('deleteFile', file),
     onUpload: props.onUpload,
@@ -692,6 +716,14 @@
     }
     return props.messageStatus;
   });
+  const steerRetryDisabled = computed(
+    () =>
+      Boolean(pendingApprovalTipText.value || activeUserQuestionInterrupt.value) ||
+      isComposerSendBlocked({
+        messageStatus: inputStatus.value,
+        sendWhileStreaming: props.sendWhileStreaming,
+      }),
+  );
   const handleShortcutRenderClose = () => {
     selectedShortcut.value = null;
     emits('shortcutClose');

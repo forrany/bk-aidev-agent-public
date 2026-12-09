@@ -15,6 +15,9 @@
         @select="handleSelectMenuItem"
         @toggle-group="handleToggleGroup"
       >
+        <template #menu-item="slotProps">
+          <slot name="menu-item" v-bind="slotProps" />
+        </template>
         <div
           class="chat-input"
           :class="{ 'is-dragover': isDragOver }"
@@ -49,6 +52,7 @@
           </slot>
           <AiSlashInput
             ref="aiSlashInputRef"
+            :menu-source-map="menuSourceMap"
             :model-value="modelValue"
             :placeholder="resolvedPlaceholder"
             @keydown="handleKeyDown"
@@ -174,6 +178,7 @@
   import InputAttachment from './input-attachment/input-attachment.vue';
   import { DEFAULT_GROUP_ITEM_LIMIT, InputMenu, useInputMenu } from './input-menu';
   import { ModelSelector } from './model-selector';
+  import { STEERABLE_MESSAGE_STATUSES, STOP_MESSAGE_STATUSES } from './send-status';
 
   import type { AIFileInfo } from '../../ag-ui/types/file';
   import type { MenuGroupKey } from './input-menu';
@@ -200,6 +205,7 @@
     (e: 'selectShortcut', shortcut: Shortcut): void;
     (e: 'deleteShortcut'): void;
     (e: 'deleteFile', file: Partial<UploadFile>): void;
+    (e: 'uploadFilesChange', files: Partial<UploadFile>[]): void;
     (e: 'update:modelValue', value: string | TagSchema, selectedResourceList: IInputMenuItem[]): void;
     (e: 'modelChange', model: IModelOption): void;
     (e: 'reasoningEffortChange', model: IModelOption, effort: ReasoningEffort): void;
@@ -224,6 +230,8 @@
     onUpload?: (files: File[]) => Promise<ChatInputUploadResult | ChatInputUploadResult[]>;
     placeholder?: string;
     sendDisabledTip?: string;
+    /** 允许在 Streaming / Pending / Fetching（请求中）状态下输入内容后切为发送按钮并提交（用于 Agent Steering）；输入为空或 StopLoading 时保持停止按钮 */
+    sendWhileStreaming?: boolean;
     shortcutId?: string;
     shortcuts?: Shortcut[];
     supportUpload?: boolean; // 是否支持上传文件 默认是true
@@ -240,6 +248,7 @@
     menuSources: () => [],
     menuGroupItemLimit: DEFAULT_GROUP_ITEM_LIMIT,
     inputMaxHeight: 280,
+    sendWhileStreaming: false,
     supportUpload: true,
     accept: DEFAULT_UPLOAD_ACCEPT,
   });
@@ -263,13 +272,15 @@
   const uploadedArtifacts = computed(() =>
     uploadFiles.value.map(toUploadArtifact).filter((file): file is AIFileInfo => !!file),
   );
-  const resolvedMenuSources = computed(() => {
+  // 已插入的资源会从候选列表隐藏。输入框按完整索引取图标，草稿回填也能找到同一个条目。
+  const menuSourceMap = computed(() => {
     const sources = new Map(props.menuSources.map(item => [`${item.type}:${item.id}`, item]));
     for (const file of uploadedArtifacts.value) {
       sources.set(`artifact:${file.outputId}`, toArtifactMenuItem(file));
     }
-    return [...sources.values()];
+    return sources;
   });
+  const resolvedMenuSources = computed(() => [...menuSourceMap.value.values()]);
   const selectedShortcut = computed(() => {
     return props.shortcuts?.find(shortcut => shortcut.id === props.shortcutId);
   });
@@ -349,25 +360,23 @@
   const inputText = computed(() =>
     typeof props.modelValue === 'string' ? props.modelValue : tagSchemaToMessageString(props.modelValue),
   );
-  // 与输入按钮的停止态一致。StopLoading 也要留在停止态，避免输入框里还有草稿时被当成可发送。
-  const STOP_MESSAGE_STATUSES = [
-    MessageStatus.Pending,
-    MessageStatus.Streaming,
-    MessageStatus.Fetching,
-    MessageStatus.StopLoading,
-  ];
+  const hasSendableContent = computed(() => uploadFiles.value.length > 0 || Boolean(inputText.value.trim()));
   const messageState = computed(() => {
     if (props.messageStatus && STOP_MESSAGE_STATUSES.includes(props.messageStatus)) {
+      if (
+        props.sendWhileStreaming &&
+        STEERABLE_MESSAGE_STATUSES.includes(props.messageStatus) &&
+        hasSendableContent.value
+      ) {
+        return MessageStatus.Complete;
+      }
       return props.messageStatus;
     }
     // 已有附件即可发送，纯附件消息无需再输入文字
-    if (uploadFiles.value.length > 0) {
+    if (hasSendableContent.value) {
       return props.messageStatus;
     }
-    if (!inputText.value.trim()) {
-      return MessageStatus.Disabled;
-    }
-    return props.messageStatus;
+    return MessageStatus.Disabled;
   });
   const isUploading = computed(() => uploadFiles.value.some(file => file.status === UploadStatus.Pending));
   const hasUploadError = computed(() => uploadFiles.value.some(file => file.status === UploadStatus.Error));
@@ -409,7 +418,7 @@
       if (effectiveSendDisabledTip.value) {
         return false;
       }
-      // 生成中只允许停止。Fetching 时输入已被清空，放行会连点插入多条空 UserMessage。
+      // 停止态禁止发送（开启 sendWhileStreaming 且有输入内容时，messageState 已切为 Complete）
       if (messageState.value && STOP_MESSAGE_STATUSES.includes(messageState.value)) {
         return false;
       }
@@ -558,6 +567,7 @@
     }
     // 设计稿标注：文件加入列表后光标自动回到输入区，便于继续输入
     if (acceptedItems.length > 0) {
+      emit('uploadFilesChange', uploadFiles.value.slice());
       focus();
       const acceptedFiles = acceptedItems.map(item => item.file).filter((file): file is File => !!file);
       const request = props.onUpload?.(acceptedFiles);
@@ -616,6 +626,7 @@
     }
   };
   const handleDeleteFile = (file: Partial<UploadFile>) => {
+    const prevLength = uploadFiles.value.length;
     uploadFiles.value = uploadFiles.value.filter(item => {
       if (item.id && file.id) {
         return item.id !== file.id;
@@ -631,6 +642,9 @@
       }
       return true;
     });
+    if (uploadFiles.value.length !== prevLength) {
+      emit('uploadFilesChange', uploadFiles.value.slice());
+    }
     // 仅通知业务方删除远端文件，UI 不等待接口结果。
     emit('deleteFile', file);
   };
@@ -639,7 +653,7 @@
     const selectedResourceList = value
       .flat()
       .filter(node => node.type === 'tag')
-      .map(node => resolvedMenuSources.value.find(item => item.id === node.data.value && item.type === node.data.type))
+      .map(node => menuSourceMap.value.get(`${node.data.type}:${node.data.value}`))
       .filter((item): item is IInputMenuItem => Boolean(item));
     emit('update:modelValue', value, selectedResourceList);
   };
