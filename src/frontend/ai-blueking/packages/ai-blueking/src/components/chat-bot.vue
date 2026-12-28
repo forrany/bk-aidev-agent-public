@@ -5,6 +5,7 @@
     :style="chatbotStyle"
   >
     <ChatContainer
+      :key="currentSession?.sessionCode"
       ref="chatContainerRef"
       v-model:aside-collapsed="asideCollapsed"
       v-model:cite="cite"
@@ -18,11 +19,12 @@
       :features="chatFeatures"
       :get-side-render-component="props.getSideRenderComponent"
       :get-side-tab-render-component="props.getSideTabRenderComponent"
+      :goal-view="goalView"
       :message-status="messageStatus"
       :message-tools="effectiveMessageTools"
       :message-tools-status="messageToolsStatus"
       :menu-sources="effectiveMenuSources"
-      :messages="messages"
+      :messages="displayMessages"
       :model-value="userInput"
       :models="displayModels"
       :on-agent-action="handleAgentAction"
@@ -30,6 +32,7 @@
       :on-artifact-click="handleArtifactClick"
       :on-custom-tab-change="effectiveOnCustomTabChange"
       :on-fork-source-click="handleForkSourceClick"
+      :on-goal-action="onGoalAction"
       :on-interrupt-resume="handleInterruptResume"
       :on-send-message="handleSendMessage"
       :on-stop-sending="handleStopSending"
@@ -98,6 +101,7 @@
   import { useChatbotState } from './composables/use-chatbot-state';
   import { useErrorReporter } from './composables/use-error-reporter';
   import { useForkSession } from './composables/use-fork-session';
+  import { useGoalActions } from './composables/use-goal-actions';
   import { useInterruptResume } from './composables/use-interrupt-resume';
   import { useMessageSender } from './composables/use-message-sender';
   import { useShareSelection } from './composables/use-share-selection';
@@ -263,7 +267,13 @@
     getShortcutFromMessage,
     buildShortcutProperty,
     sendShortcutDirectly,
-  } = useShortcuts({ props, emit, chatHelper, shortcutManager, doSendMessage, reportError, selectedShortcut });
+  } = useShortcuts({
+    props, emit, chatHelper, shortcutManager, doSendMessage, reportError, selectedShortcut,
+    submitGoalShortcut: shortcut => {
+      const container = chatContainerRef.value;
+      if (container?.hasGoalIntent?.()) return container.submitShortcut(shortcut);
+    },
+  });
 
   // 4. 派生状态
   const {
@@ -365,6 +375,23 @@
   // 初始化期间（含 URL 变化重新初始化），委托 ChatContainer 内置 loading
   // 独立模式和非独立模式（AIBlueking）统一处理
   const effectiveChatLoading = computed(() => !isInitialized.value || isMessagesLoading.value);
+
+  const { onGoalAction, goalView, taskGroup } = useGoalActions({
+    props, emit, chatHelper, chatBusinessManager, reportError, buildShortcutProperty, isSteerEnabled,
+    getRequestOptions: () => props.requestOptions as IRequestOptions | undefined,
+    ready: computed(() => !effectiveChatLoading.value),
+  });
+  const displayMessages = computed(() => {
+    const group = taskGroup.value;
+    const rows = messages.value;
+    if (!group) return rows;
+    // 普通任务卡仅在展示时跟随其来源消息，不能随新输入移动或写回会话。
+    const existing = rows.findIndex(row => row.messageId === group.messageId);
+    if (existing >= 0) return rows.map((row, index) => index === existing ? group : row);
+    const source = rows.findIndex(row => row.messageId === group.content.source_message_id);
+    if (source < 0) return [...rows, group];
+    return [...rows.slice(0, source + 1), group, ...rows.slice(source + 1)];
+  });
 
   // 欢迎标题：useAgentName 为 true 时使用 agentName，否则由 ChatContainer 使用默认文案
   const welcomeTitle = computed(() => {

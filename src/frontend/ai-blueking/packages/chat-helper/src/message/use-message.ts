@@ -26,7 +26,8 @@
 import { ref } from 'vue';
 
 import { createTranscriptController, registerTranscriptController } from './transcript-internal';
-import { type IMessage, MessageRole, MessageStatus } from './type';
+import type { SteerDelivery } from './steer-transcript';
+import { type IMessage, isLocalSteer, MessageRole, MessageStatus } from './type';
 
 import type { IMediatorModule } from '../mediator';
 
@@ -76,7 +77,7 @@ export const useMessage = (mediator: IMediatorModule) => {
   };
 
   const getCurrentLoadingMessage = () => {
-    return list.value.findLast(item => [MessageStatus.Pending, MessageStatus.Streaming].includes(item.status));
+    return list.value.findLast(item => !isLocalSteer(item) && [MessageStatus.Pending, MessageStatus.Streaming].includes(item.status));
   };
 
   /**
@@ -92,12 +93,12 @@ export const useMessage = (mediator: IMediatorModule) => {
     const messages = list.value;
     let lastUserIndex = -1;
     messages.forEach((item, index) => {
-      if (item.role === MessageRole.User) {
+      if (item.role === MessageRole.User && !isLocalSteer(item)) {
         lastUserIndex = index;
       }
     });
     const tail = messages.slice(lastUserIndex + 1);
-    const nonInterruptTail = tail.filter(item => item.role !== MessageRole.Interrupt);
+    const nonInterruptTail = tail.filter(item => item.role !== MessageRole.Interrupt && !isLocalSteer(item));
     nonInterruptTail.forEach(item => {
       if (item.status === MessageStatus.Streaming || item.status === MessageStatus.Pending) {
         item.status = MessageStatus.Stop;
@@ -119,7 +120,7 @@ export const useMessage = (mediator: IMediatorModule) => {
   };
 
   const getMessageByMessageId = (id: string) => {
-    return list.value.find(item => item.messageId === id);
+    return list.value.find(item => item.messageId === id && !isLocalSteer(item));
   };
 
   /**
@@ -129,21 +130,26 @@ export const useMessage = (mediator: IMediatorModule) => {
    * 3. API 返回后更新为真实 ID
    * 4. 失败时标记为错误状态
    */
-  const createAndPlusMessage = async (message: IMessage) => {
+  const createAndPlusMessage = async (message: IMessage, delivery?: SteerDelivery) => {
     const tempId = generateTempId();
     const capturedSessionCode = message.sessionCode;
-    const optimisticMessage: IMessage = {
+    const optimisticMessage: IMessage = delivery?.row ?? {
       ...message,
       id: tempId,
       messageId: tempId,
     };
-    const displayed = controller.plusMessage(optimisticMessage);
+    // A 409 handoff already has a displayed row. Save exactly once and settle that row.
+    const displayed = delivery ? controller.steers.active(delivery) : controller.plusMessage(optimisticMessage);
+    if (delivery && !displayed) throw new Error('Steer is no longer pending');
     const view = displayed ? controller.captureView() : undefined;
 
     try {
       const res = await mediator.http?.message.plusMessage(message);
 
-      if (res && displayed && view && controller.canSettleDisplayedWrite(view, optimisticMessage)) {
+      const canSettle = displayed && view && controller.canSettleDisplayedWrite(view, optimisticMessage);
+      if (delivery && !res) throw new Error('Missing saved user message');
+      if (delivery && !canSettle) controller.steers.remove(delivery);
+      if (res && canSettle) {
         const mergedMessage: IMessage = {
           ...res,
           ...('property' in message && message.property ? { property: message.property } : {}),
@@ -151,10 +157,20 @@ export const useMessage = (mediator: IMediatorModule) => {
         if (capturedSessionCode && !mergedMessage.sessionCode) {
           mergedMessage.sessionCode = capturedSessionCode;
         }
-        controller.replaceRow(optimisticMessage, mergedMessage);
+        if (delivery) {
+          controller.steers.remove(delivery);
+          if (mergedMessage.role === MessageRole.User && Array.isArray(delivery.row.content)) {
+            mergedMessage.content = delivery.row.content;
+          }
+          const exists = list.value.some(row => row.role === MessageRole.User && !isLocalSteer(row) &&
+            ((res.id != null && res.id === row.id) || (res.messageId && res.messageId === row.messageId)));
+          if (!exists) controller.plusMessage(mergedMessage);
+        } else {
+          controller.replaceRow(optimisticMessage, mergedMessage);
+        }
       }
     } catch (error) {
-      if (displayed && view && controller.canSettleDisplayedWrite(view, optimisticMessage)) {
+      if (!delivery && displayed && view && controller.canSettleDisplayedWrite(view, optimisticMessage)) {
         const failedMessage: IMessage = {
           ...optimisticMessage,
           status: MessageStatus.Error,
@@ -184,7 +200,7 @@ export const useMessage = (mediator: IMediatorModule) => {
    */
   const shareMessages = async (sessionCode: string, messages: IMessage[], expiredAt?: number) => {
     const contentIds = messages.reduce((acc, item) => {
-      if (item.role === MessageRole.User) {
+      if (item.role === MessageRole.User && !isLocalSteer(item) && item.id != null) {
         acc.push(item.id);
       }
       return acc;
@@ -218,7 +234,7 @@ export const useMessage = (mediator: IMediatorModule) => {
       if (!eligible.has(item)) {
         continue;
       }
-      if (item.id == null && item.messageId && idByMessageId.has(item.messageId)) {
+      if (!isLocalSteer(item) && item.id == null && item.messageId && idByMessageId.has(item.messageId)) {
         item.id = idByMessageId.get(item.messageId);
         controller.recordLocalEdit(item);
       }

@@ -302,6 +302,10 @@ export default createVue2Wrapper(AIBlueking, {
       type: Function,
       default: undefined,
     },
+    onGoalAction: {
+      type: Function,
+      default: undefined,
+    },
     executionTabVisible: {
       type: Boolean,
       default: true,
@@ -555,6 +559,10 @@ export const ChatBotV2 = createVue2Wrapper(ChatBot, {
       default: undefined,
     },
     onCustomTabChange: {
+      type: Function,
+      default: undefined,
+    },
+    onGoalAction: {
       type: Function,
       default: undefined,
     },

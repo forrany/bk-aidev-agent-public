@@ -35,6 +35,7 @@ import {
   MessageStatus,
   MessageType,
   formatEventTimestampToCreatedAt,
+  isLocalSteer,
 } from '../message';
 import {
   type IActivityDeltaEvent,
@@ -45,7 +46,6 @@ import {
   type IFlowAgentEndCustomValue,
   type IFlowAgentResultCustomValue,
   type IFlowAgentStartCustomValue,
-  type IGoalContent,
   type IGoalCustomValue,
   type IInfoCustomValue,
   type IKnowledgeRagResultCustomValue,
@@ -88,6 +88,7 @@ import {
   transferMessageApi2Message
 } from '../http/transform'
 import { stampTraceIdIfEmpty } from '../message/trace-id';
+import { advancesGoal, isGoalMessage, isGoalSnapshot } from '../message/goal';
 import { getActiveStreamTicket, lookupTranscriptController } from '../message/transcript-internal';
 
 import type { ISSEProtocol } from '../http/fetch';
@@ -131,9 +132,12 @@ export class AGUIProtocol implements ISSEProtocol {
    */
   handleActivitySnapshotEvent(event: IActivitySnapshotEvent) {
     if (event.activityType === ActivityType.Goal) {
+      // helper 托管流的完整快照只由 goal.observe 消费，不能改写同 ID 的历史活动。
+      // 独立使用协议或旧 CUSTOM(goal) + 无 replace 的快照仍原地更新已有消息。
+      if (event.replace === false || (event.replace === true && getActiveStreamTicket(this))) return;
       const message = this.messageModule.getMessageByMessageId(event.messageId);
-      if (message?.role === MessageRole.Activity && message.activityType === ActivityType.Goal) {
-        message.content = event.content as IGoalContent;
+      if (message && isGoalMessage(message) && isGoalSnapshot(event.content) && advancesGoal(message.content, event.content)) {
+        message.content = event.content;
       }
       return;
     }
@@ -306,6 +310,17 @@ export class AGUIProtocol implements ISSEProtocol {
 
   handleGoalCustomEvent(event: ICustomEvent) {
     const value = event.value as IGoalCustomValue;
+    if (!value?.messageId || !isGoalSnapshot(value.content)) return;
+    const existing = this.messageModule.getMessageByMessageId(value.messageId);
+    if (existing) {
+      if (isGoalMessage(existing) && advancesGoal(existing.content, value.content)) existing.content = value.content;
+      return;
+    }
+    // Replaying an old version with a different event ID must not reopen a previous goal.
+    const previous = this.messageModule.list.value.filter(isGoalMessage).findLast(
+      row => row.content.goal_id === value.content.goal_id,
+    );
+    if (previous && !advancesGoal(previous.content, value.content)) return;
     this.messageModule.plusMessage({
       role: MessageRole.Activity,
       activityType: ActivityType.Goal,
@@ -428,7 +443,7 @@ export class AGUIProtocol implements ISSEProtocol {
     const value = event.value as IRunInitializationCustomValue;
     const status = RUN_INITIALIZATION_STATUS_MAP[value.status];
     const list = this.messageModule.list.value;
-    const lastMessage = list[list.length - 1];
+    const lastMessage = list.findLast(item => !isLocalSteer(item));
     if (
       lastMessage &&
       lastMessage.role === MessageRole.Activity &&
@@ -580,14 +595,14 @@ export class AGUIProtocol implements ISSEProtocol {
    */
   handleSteerAcceptedCustomEvent(event: ICustomEvent) {
     const value = event.value as ISteerAcceptedCustomValue | undefined;
-    if (!value?.message) {
+    if (value?.message?.role !== MessageRole.User) {
       return;
     }
     const nextMessage = transferMessageApi2Message(value.message);
     const existingIndex = this.messageModule.list.value.findIndex(
-      item =>
+      item => item.role === MessageRole.User && !isLocalSteer(item) && (
         (nextMessage.id != null && item.id != null && String(item.id) === String(nextMessage.id)) ||
-        (nextMessage.messageId != null && item.messageId === nextMessage.messageId),
+        (nextMessage.messageId != null && item.messageId === nextMessage.messageId)),
     );
     if (existingIndex === -1) {
       this.messageModule.plusMessage({
@@ -639,6 +654,7 @@ export class AGUIProtocol implements ISSEProtocol {
     if (event.role === MessageRole.User) {
       const existing = this.findMessageByEventId(event.messageId);
       if (existing && existing.role === MessageRole.User) {
+        applyGoalMarker(existing, event);
         if (this.isSseUserProjection(existing) && typeof existing.content === 'string') {
           existing.content += event.delta || '';
         }
@@ -650,6 +666,7 @@ export class AGUIProtocol implements ISSEProtocol {
         status: MessageStatus.Complete,
         messageId: event.messageId,
       };
+      applyGoalMarker(created, event);
       this.sseUserProjections.add(toRaw(created));
       this.messageModule.plusMessage(created);
       return;
@@ -676,6 +693,7 @@ export class AGUIProtocol implements ISSEProtocol {
       return;
     }
     if (message.role === MessageRole.User) {
+      applyGoalMarker(message, event);
       if (this.isSseUserProjection(message) && typeof message.content === 'string') {
         message.content += event.delta;
       }
@@ -692,6 +710,7 @@ export class AGUIProtocol implements ISSEProtocol {
     if (!message) {
       return;
     }
+    if (message.role === MessageRole.User) applyGoalMarker(message, event);
     if (message.role === MessageRole.User && !this.isSseUserProjection(message)) {
       return;
     }
@@ -709,6 +728,7 @@ export class AGUIProtocol implements ISSEProtocol {
         ? this.findMessageByEventId(event.messageId)
         : this.messageModule.getMessageByMessageId(event.messageId);
     if (existing) {
+      if (event.role === MessageRole.User) applyGoalMarker(existing, event);
       if (existing.role === MessageRole.User && !this.isSseUserProjection(existing)) {
         return;
       }
@@ -723,6 +743,7 @@ export class AGUIProtocol implements ISSEProtocol {
       messageId: event.messageId,
     };
     if (created.role === MessageRole.User) {
+      applyGoalMarker(created, event);
       this.sseUserProjections.add(toRaw(created));
     }
     this.messageModule.plusMessage(created);
@@ -970,10 +991,20 @@ export class AGUIProtocol implements ISSEProtocol {
   }
 }
 
+/** 只消费用户回显中的显式标记，不从目标卡片推断用户消息属性。 */
+function applyGoalMarker(row: IMessage, event: ITextMessageStartEvent | ITextMessageChunkEvent | ITextMessageContentEvent | ITextMessageEndEvent): void {
+  const raw = event.rawEvent as { data?: { message?: { property?: { goal_mode?: unknown } } } } | undefined;
+  const marker = raw?.data?.message?.property?.goal_mode;
+  if (row.role === MessageRole.User && typeof marker === 'boolean') {
+    row.property = { ...row.property, goal_mode: marker };
+  }
+}
+
 /** 从列表尾部向前，给本轮尚未带时间的消息补 createdAt，遇到已有时间的历史消息即停 */
 function applyCreatedAtToCurrentRun(messages: IMessage[], createdAt: string): void {
   for (let index = messages.length - 1; index >= 0; index--) {
     const item = messages[index];
+    if (isLocalSteer(item)) continue;
     if (item.createdAt) {
       break;
     }

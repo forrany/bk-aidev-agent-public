@@ -45,12 +45,17 @@ import type {
   IAgentInfo,
   IAgentModule,
   IMessageModule,
+  IMessageProperty,
   ISessionModule,
+  IUserMessage,
+  ReasoningEffort,
 } from '@blueking/chat-helper';
 import type {
   AiSizeMode,
   CustomBkFlowTab,
   CustomTab,
+  GoalAction,
+  GoalTarget,
   IModelOption,
   IToolBtn,
   Message,
@@ -58,6 +63,19 @@ import type {
   RenderMode,
   TagSchema,
 } from '@blueking/chat-x';
+
+/** 自定义回调完全接管命令。send/stop 只执行普通对话协议，不会同时触发内置 Goal 命令。 */
+export interface GoalActionContext {
+  sessionCode: string;
+  model?: string;
+  reasoningEffort: ReasoningEffort | null;
+  input?: { content: IUserMessage['content']; property?: IMessageProperty };
+  send?: () => Promise<void>;
+  stop: () => Promise<void>;
+}
+
+export type OnGoalAction = (action: GoalAction<GoalTarget>, context: GoalActionContext) => boolean | void | Promise<boolean | void>;
+export type { GoalAction, GoalDraft, GoalTarget } from '@blueking/chat-x';
 
 /**
  * 宿主传入的资源项。保持旧 IAiSlashMenuItem 字段形状，宿主零改动。
@@ -369,6 +387,8 @@ export interface AIBluekingProps {
   nimbusPosition?: NimbusPosition;
   /** 覆盖默认 Flow 节点详情拉取；未传则使用 ChatBot 内置逻辑 */
   onCustomTabChange?: OnCustomTabChange;
+  /** 可选覆盖内置 Goal v3 命令。必须声明 goal_protocol=3，否则只读展示。 */
+  onGoalAction?: OnGoalAction;
   /** 输入框占位文本 */
   placeholder?: string;
   /** 预设提示词列表 */
@@ -486,6 +506,7 @@ export interface IAgentInfoData {
  * - onError(handler, options): 注册全局错误处理器
  */
 export interface IChatHelper {
+  goal?: IAgentModule['goal'];
   /** Agent 模块 - 管理 agent 信息和聊天 */
   agent: IAgentModule;
   /** HTTP 模块 */

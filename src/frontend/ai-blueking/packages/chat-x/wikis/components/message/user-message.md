@@ -162,7 +162,7 @@ exportStatus: internal
 │         v-else-if: content   → TextContent × N（textParts 中每个文本片段一个实例）
 │
 └── MessageTools（.ai-user-message-tools）
-      v-if: !loading && messageToolsStatus !== 'hidden'
+      v-if: !loading && !steerFailure && messageToolsStatus !== 'hidden'
       visibility: hidden（默认）→ visible（:hover 时）
       tools: [copy, edit, delete]，updateTools: []
       #prepend slot → MessageTime（createdAt，工具图标左侧）
@@ -476,7 +476,7 @@ binaryFiles 有值   → 进入编辑模式（editContent 可为空）
 
 ## 工具按钮
 
-默认工具栏通过 CSS `visibility` 控制悬停显示。`loading: true` 或 `messageToolsStatus: MessageToolsStatus.Hidden` 时不挂载工具栏。
+默认工具栏通过 CSS `visibility` 控制悬停显示。`loading: true`、`steerFailure` 或 `messageToolsStatus: MessageToolsStatus.Hidden` 时不挂载工具栏。失败改道由消息列表上的 `SteerActions` 提供重试或移除。
 
 **内置工具列表（`CONST_USER_MESSAGE_TOOLS`）**
 
@@ -538,6 +538,7 @@ binaryFiles 有值   → 进入编辑模式（editContent 可为空）
 | ------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
 | content            | `string \| InputContent[]`                                                                 | 消息内容，字符串或含 text/binary 的数组                                   |
 | loading | `boolean` | 默认关闭。开启后在气泡内显示等待图标并隐藏本条消息的工具栏 |
+| steerFailure | `boolean` | 默认关闭。Steer 提交失败时隐藏本条工具栏，改由列表上的 `SteerActions` 提供重试或移除 |
 | createdAt          | `number \| string`                                                                         | 消息创建时间，经 `MessageTools` 的 `#prepend` 插槽交给 `MessageTime` 渲染在工具图标左侧；无值时不展示 |
 | property | `UserMessage['property']` | `goal_mode` 控制目标标记，`docSchema` 恢复资源标签，`extra` 提供引用、快捷指令和上下文内容 |
 | features | `MessageContainerFeatures` | 消息操作和历史编辑开关。 |

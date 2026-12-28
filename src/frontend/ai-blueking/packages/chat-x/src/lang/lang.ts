@@ -125,6 +125,8 @@ export const lang = {
   详情: 'Details',
   重试: 'Retry',
   发送失败: 'Send failed',
+  尚未确认: 'Not confirmed',
+  核对历史: 'Check history',
   移除: 'Remove',
   重试中: 'Retrying',
   跳过中: 'Skipping',

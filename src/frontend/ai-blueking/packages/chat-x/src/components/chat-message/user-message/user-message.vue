@@ -56,7 +56,7 @@
         </CollapsibleContent>
       </div>
       <MessageTools
-        v-if="!loading && messageToolsStatus !== MessageToolsStatus.Hidden"
+        v-if="!loading && !steerFailure && messageToolsStatus !== MessageToolsStatus.Hidden"
         class="ai-user-message-tools"
         :message-tools="mergedMessageTools"
         :message-tools-status="messageToolsStatus"
@@ -187,6 +187,7 @@
     property?: UserMessage['property'];
     role?: UserMessage['role'];
     status?: UserMessage['status'];
+    steerFailure?: UserMessage['steerFailure'];
     tippyOptions?: MessageToolsProps['tippyOptions'];
     uid?: UserMessage['uid'];
   }

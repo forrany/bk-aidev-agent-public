@@ -171,7 +171,10 @@ export const useSession = (mediator: IMediatorModule) => {
         return undefined;
       }
       if (res) {
+        const reselect = current.value?.sessionCode === res.sessionCode;
         current.value = res;
+        // 重新选择同一会话时 sessionCode 不变，不会触发 helper 的切换监听。
+        if (reselect) mediator.agent?.goal?.restore();
       }
       return res;
     } finally {

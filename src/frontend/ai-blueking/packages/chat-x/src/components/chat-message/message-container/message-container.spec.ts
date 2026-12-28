@@ -2405,4 +2405,58 @@ describe('MessageContainer', () => {
       expect(wrapper.findAll('.mock-message-render').map(node => node.text())).toEqual(['回答']);
     });
   });
+
+  describe('Steer 失败气泡', () => {
+    const createSteerGroups = (retry: () => Promise<void>, dismiss: () => void) => {
+      const confirmed = createUserMessage('1', 'Hello', 1);
+      const failed: UserMessage = {
+        ...createUserMessage('2', '改成日报', 2),
+        steerFailure: { unconfirmed: false, retry, dismiss },
+      };
+      return {
+        messages: [confirmed, failed],
+        messageGroups: [
+          { uid: 'g1', type: MessageRole.User, messages: [confirmed], isHover: false, checked: false },
+          {
+            uid: 'loading',
+            type: MessageRole.Loading,
+            messages: [
+              {
+                id: LOADING_MESSAGE_ID,
+                content: '',
+                role: MessageRole.Loading,
+                status: MessageStatus.Pending,
+                messageId: '',
+              } as Message,
+            ],
+            isHover: false,
+            checked: false,
+          },
+          { uid: 'g2', type: MessageRole.User, messages: [failed], isHover: false, checked: false },
+        ],
+      };
+    };
+
+    it('失败改道气泡显示发送失败操作，分享态隐藏未确认用户', async () => {
+      const retry = vi.fn(async () => {});
+      const dismiss = vi.fn();
+      const { messages, messageGroups } = createSteerGroups(retry, dismiss);
+
+      wrapper = mount(MessageContainer, {
+        props: { ...defaultProps, messages, messageGroups, messageStatus: MessageStatus.Streaming },
+      });
+      await nextTick();
+
+      expect(wrapper.find('.ai-goal-pending-failed').text()).toBe('发送失败');
+      const actions = wrapper.findAll('.ai-goal-pending-actions button');
+      expect(actions.map(button => button.text())).toEqual(['重试', '移除']);
+      await actions[0].trigger('click');
+      expect(retry).toHaveBeenCalledOnce();
+
+      await wrapper.setProps({ renderMode: RenderMode.Share });
+      await nextTick();
+      expect(wrapper.find('.ai-goal-pending-actions').exists()).toBe(false);
+      expect(wrapper.findAll('.mock-message-render').map(node => node.attributes('data-message-id'))).toEqual(['1']);
+    });
+  });
 });

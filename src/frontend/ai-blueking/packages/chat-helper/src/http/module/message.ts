@@ -33,6 +33,7 @@ import type {
   UserOperation,
 } from '../../message/type';
 import type { FetchClient, IRequestConfig } from '../fetch';
+import type { GoalCommand, GoalReceipt } from '../../goal/type';
 
 /**
  * 分享消息接口返回数据
@@ -96,6 +97,18 @@ export const useMessage = (fetchClient: FetchClient) => {
   const stopChat = (sessionCode: string, config?: IRequestConfig) =>
     fetchClient.post<void>(`session_content/stop/`, { session_code: sessionCode }, config);
 
+  const controlGoal = async (sessionCode: string, command: GoalCommand): Promise<GoalReceipt> => {
+    // FetchClient 默认只返回 data；即便响应体写了 applied，HTTP 202 仍然只是受理。
+    let accepted = false;
+    const receipt = await fetchClient.post<GoalReceipt>('session_content/stop/', { session_code: sessionCode, ...command }, {
+      validateStatus(status) {
+        accepted = status === 202;
+        return accepted || status === 200;
+      },
+    });
+    return accepted ? { ...receipt, status: 'accepted' } : receipt;
+  };
+
   // 获取流程引擎任务信息
   const getFlowAgentTaskInfo = (taskId: number, config?: IRequestConfig) =>
     fetchClient.get<unknown>(`flow_agent/${taskId}/task_info/`, undefined, config);
@@ -128,6 +141,7 @@ export const useMessage = (fetchClient: FetchClient) => {
     batchDeleteMessages,
     shareMessages,
     stopChat,
+    controlGoal,
     getFlowAgentTaskInfo,
     getFlowAgentTaskNodeInfo,
     retryFlowAgentTaskNode,

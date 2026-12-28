@@ -23,6 +23,7 @@
  * CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
  * IN THE SOFTWARE.
  */
+import { fromGoalInfo } from '../../goal/snapshot';
 import type { ISession, ISessionApi, ISessionFeedback, ISessionFeedbackApi } from '../../session/type';
 
 /**
@@ -53,6 +54,9 @@ export const transferSessionApi2Session = (data: ISessionApi): ISession => {
         }
       : undefined,
     sessionProperty: {
+      ...(data.session_property && 'goal_info' in data.session_property
+        ? { goalInfo: fromGoalInfo(data.session_property.goal_info) }
+        : {}),
       isAutoClear: data.session_property?.is_auto_clear,
       isAutoCalcPrompt: data.session_property?.is_auto_clac_prompt,
       labels: data.session_property?.labels,

@@ -44,6 +44,7 @@ type ChatContainerExposed = {
   addCustomTab: (tab: { data?: Record<string, unknown>; label: string; name: string }) => void;
   enterShareMode: () => void;
   exitShareMode: () => void;
+  hasGoalIntent: () => boolean;
   removeCustomTab: (name: string) => void;
   selectCustomTab: (tab: unknown) => void;
   selectedTab: unknown;
@@ -1713,6 +1714,16 @@ describe('ChatContainer', () => {
       const exposed = getChatContainerExposed(wrapper);
       expect(typeof exposed.enterShareMode).toBe('function');
       expect(typeof exposed.exitShareMode).toBe('function');
+    });
+
+    it('应该暴露 hasGoalIntent，默认没有目标草稿', () => {
+      wrapper = mount(ChatContainer, {
+        props: defaultProps,
+      });
+
+      const exposed = getChatContainerExposed(wrapper);
+      expect(typeof exposed.hasGoalIntent).toBe('function');
+      expect(exposed.hasGoalIntent()).toBe(false);
     });
   });
 

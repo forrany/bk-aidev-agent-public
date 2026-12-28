@@ -234,4 +234,11 @@ export interface ToolMessage extends BaseMessage<MessageRole.Tool, string> {
 export type UserMessage = BaseMessage<MessageRole.User, InputContent[] | string> & {
   /** 这条输入正在等待确认。由前端控制，收到正式回显后清除。 */
   loading?: boolean;
+  /** 本地发送失败或未确认。仅呈现，提交及幂等规则由接入方处理。 */
+  steerFailure?: {
+    checkOnly?: boolean;
+    dismiss: () => void;
+    retry?: () => Promise<void>;
+    unconfirmed: boolean;
+  };
 };

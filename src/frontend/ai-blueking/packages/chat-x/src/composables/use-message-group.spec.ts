@@ -51,6 +51,27 @@ const createUserMessage = (id: string, content = 'hello'): UserMessage => ({
   status: MessageStatus.Complete,
 });
 
+const createPendingUser = (id: string, content = 'steer'): UserMessage => ({
+  ...createUserMessage(id, content),
+  loading: true,
+  status: MessageStatus.Pending,
+});
+
+const createFailedUser = (id: string, content = 'steer'): UserMessage => ({
+  ...createUserMessage(id, content),
+  status: MessageStatus.Error,
+  steerFailure: { unconfirmed: true, dismiss: vi.fn() },
+});
+
+const createRunInitialization = (message = '正在启动沙箱…'): Message => ({
+  id: '',
+  messageId: '',
+  role: MessageRole.Activity,
+  activityType: MessageContentType.RunInitialization,
+  status: MessageStatus.Streaming,
+  content: { threadId: 's1', runId: 'r1', operation: 'cold_start', status: 'started', message },
+});
+
 const createAssistantMessage = (
   id: string,
   content = 'hi',
@@ -166,6 +187,182 @@ describe('useMessageGroup', () => {
       message.value.loading = false;
       await nextTick();
       expect(messageGroups.value.map(group => group.type)).toEqual([MessageRole.User, MessageRole.Loading]);
+    });
+
+    it('待确认和失败的用户消息不产生占位、不参与分享，不影响已有回复组', async () => {
+      const original = createUserMessage('saved');
+      const group = setupMessageGroup([
+        original,
+        createAssistantMessage('a1'),
+        createAssistantMessage('a2'),
+        { ...createUserMessage('local'), loading: true },
+        { ...createUserMessage('failed'), steerFailure: { unconfirmed: true, dismiss: vi.fn() } },
+      ]);
+      expect(group.messageGroups.value.map(item => item.type)).toEqual([
+        MessageRole.User, MessageRole.Assistant, MessageRole.User, MessageRole.User,
+      ]);
+      expect(group.messageGroups.value[1].messages).toHaveLength(2);
+      group.onToggleShareAll(true);
+      await nextTick();
+      expect(group.onConfirmShare()).toEqual([original]);
+      group.isShareMode.value = true;
+      await nextTick();
+      expect(group.messageGroups.value.map(item => item.type)).toEqual([MessageRole.User, MessageRole.Assistant]);
+      group.onCancelShare();
+      await nextTick();
+      expect(group.messageGroups.value).toHaveLength(4);
+    });
+
+    it('已确认用户后追加等待中的 Steer 应在确认组后插入唯一 Loading', async () => {
+      const user = createUserMessage('u1');
+      const steer = createPendingUser('s1');
+      const { messageGroups } = setupMessageGroup([user, steer]);
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Loading,
+        MessageRole.User,
+      ]);
+      expect(messageGroups.value.filter(group => group.type === MessageRole.Loading)).toHaveLength(1);
+      expect(messageGroups.value[1]?.messages[0]?.id).toBe(LOADING_MESSAGE_ID);
+      expect(messageGroups.value[0]?.messages[0]?.id).toBe('u1');
+      expect(messageGroups.value[2]?.messages[0]?.id).toBe('s1');
+    });
+
+    it('连续等待 Steer 仍仅一处 Loading，且位于确认组与未确认气泡之间', async () => {
+      const { messageGroups } = setupMessageGroup([
+        createUserMessage('u1'),
+        createPendingUser('s1'),
+        createPendingUser('s2'),
+      ]);
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Loading,
+        MessageRole.User,
+        MessageRole.User,
+      ]);
+      expect(messageGroups.value.filter(group => group.type === MessageRole.Loading)).toHaveLength(1);
+      expect(messageGroups.value[1]?.messages[0]?.id).toBe(LOADING_MESSAGE_ID);
+      expect(messageGroups.value[2]?.messages[0]?.id).toBe('s1');
+      expect(messageGroups.value[3]?.messages[0]?.id).toBe('s2');
+    });
+
+    it('末尾失败的 Steer 同样保留确认组后的唯一占位', async () => {
+      const { messageGroups } = setupMessageGroup([createUserMessage('u1'), createFailedUser('s1')]);
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Loading,
+        MessageRole.User,
+      ]);
+      expect(messageGroups.value[1]?.messages[0]?.id).toBe(LOADING_MESSAGE_ID);
+    });
+
+    it('回显后末尾已是确认用户且尚无助手时，Loading 跟在最后一条确认用户之后', async () => {
+      const { messageGroups } = setupMessageGroup([createUserMessage('u1'), createUserMessage('s1')]);
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.User,
+        MessageRole.Loading,
+      ]);
+      expect(messageGroups.value[2]?.messages[0]?.id).toBe(LOADING_MESSAGE_ID);
+    });
+
+    it('助手首段到达后 Loading 消失，已有助手时末尾未确认用户不再插入占位', async () => {
+      const user = createUserMessage('u1');
+      const steer = createPendingUser('s1');
+      const messages = deepRef<Message[]>([user, steer]);
+      const { messageGroups } = setupMessageGroup(messages.value);
+      await nextTick();
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Loading,
+        MessageRole.User,
+      ]);
+
+      messages.value.splice(
+        1,
+        0,
+        createAssistantMessage('a1', '首段', { status: MessageStatus.Streaming }),
+      );
+      await nextTick();
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Assistant,
+        MessageRole.User,
+      ]);
+    });
+
+    it('停止、出错或结束后只要已有助手回复，末尾未确认用户不残留 Loading', async () => {
+      const cases: Message[][] = [
+        [
+          createUserMessage('u1'),
+          createAssistantMessage('a1', '用户已取消', { status: MessageStatus.Error }),
+          createPendingUser('s1'),
+        ],
+        [
+          createUserMessage('u1'),
+          createAssistantMessage('a1', '失败', { status: MessageStatus.Error }),
+          createFailedUser('s1'),
+        ],
+        [
+          createUserMessage('u1'),
+          createAssistantMessage('a1', '完成', { status: MessageStatus.Complete }),
+          createPendingUser('s1'),
+        ],
+      ];
+      for (const messages of cases) {
+        const { messageGroups } = setupMessageGroup(messages);
+        await nextTick();
+        expect(messageGroups.value.map(group => group.type)).toEqual([
+          MessageRole.User,
+          MessageRole.Assistant,
+          MessageRole.User,
+        ]);
+        expect(messageGroups.value.some(group => group.type === MessageRole.Loading)).toBe(false);
+      }
+    });
+
+    it('切会话后空列表或全新未确认消息不残留 Loading', async () => {
+      const empty = setupMessageGroup([]);
+      await nextTick();
+      expect(empty.messageGroups.value).toEqual([]);
+
+      const pendingOnly = setupMessageGroup([createPendingUser('s1')]);
+      await nextTick();
+      expect(pendingOnly.messageGroups.value.map(group => group.type)).toEqual([MessageRole.User]);
+    });
+
+    it('run.initialization 后跟未确认用户时仍复用原 initialization，并插在确认组之后', async () => {
+      const user = createUserMessage('u1');
+      const initialization = createRunInitialization();
+      const steer = createPendingUser('s1');
+      const { messageGroups } = setupMessageGroup([user, initialization, steer]);
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([
+        MessageRole.User,
+        MessageRole.Loading,
+        MessageRole.User,
+      ]);
+      expect(messageGroups.value[1]?.messages[0]).toMatchObject(initialization);
+      expect(messageGroups.value[2]?.messages[0]?.id).toBe('s1');
+    });
+
+    it('Share 模式下确认用户后的未确认 Steer 不插入 Loading', async () => {
+      const { messageGroups } = setupMessageGroup(
+        [createUserMessage('u1'), createPendingUser('s1')],
+        RenderMode.Share,
+      );
+      await nextTick();
+
+      expect(messageGroups.value.map(group => group.type)).toEqual([MessageRole.User]);
     });
 
     it('Loading 组占位消息 id 应为 LOADING_MESSAGE_ID', async () => {

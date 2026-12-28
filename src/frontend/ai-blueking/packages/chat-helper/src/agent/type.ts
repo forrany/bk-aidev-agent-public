@@ -25,6 +25,7 @@
  */
 
 import type { IResume } from '../event/type';
+import type { GoalSteer } from '../goal/type';
 import type { IRequestConfig } from '../http/fetch';
 import type { IMessage, IMessageProperty, IUserMessage } from '../message/type';
 
@@ -91,6 +92,7 @@ export interface IAgentCommandComponentApi {
 }
 
 export interface IAgentCapabilitiesApi {
+  goal_protocol?: number;
   msg_delete?: boolean;
   msg_edit?: boolean;
   msg_observability?: boolean;
@@ -101,6 +103,7 @@ export interface IAgentCapabilitiesApi {
 }
 
 export interface IAgentCapabilities {
+  goalProtocol?: number;
   messageDelete?: boolean;
   messageEdit?: boolean;
   messageRebuild?: boolean;
@@ -319,8 +322,11 @@ export type StreamMode = 'start' | 'attach';
  * agent.steer 参数
  */
 export interface ISteerParams {
+  goal?: GoalSteer;
   config?: IRequestConfig;
   content: IUserMessage['content'];
+  /** 在实际消息列表中展示待确认输入；缺省保留旧 pendingSteers 展示契约。 */
+  optimistic?: boolean;
   model?: string;
   property?: IMessageProperty;
   reasoningEffort?: ReasoningEffort | null;

@@ -71,6 +71,10 @@ export type {
   DropdownMenuConfig,
   GetSideRenderComponent,
   GetSideTabRenderComponent,
+  GoalAction,
+  GoalActionContext,
+  GoalDraft,
+  GoalTarget,
   IHostResourceItem,
   IHostSkillItem,
   IShortcut,
@@ -79,6 +83,7 @@ export type {
   NimbusSize,
   NimbusSizePreset,
   OnCustomTabChange,
+  OnGoalAction,
 } from './types';
 
 // 重导出 AG-UI SDK 类型（方便使用）

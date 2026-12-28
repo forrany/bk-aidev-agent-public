@@ -978,6 +978,24 @@ describe('AGUIProtocol goal mode (CUSTOM + ACTIVITY_SNAPSHOT)', () => {
     });
   });
 
+  it('独立使用协议时小写 goal 完整快照只更新已有活动，不额外插入消息', () => {
+    const { protocol, messageModule } = createProtocol();
+    const frame = {
+      type: 'ACTIVITY_SNAPSHOT',
+      activityType: 'goal',
+      messageId: 'm1',
+      replace: true,
+      content: makeGoalContent({ revision: 2 }),
+    };
+    protocol.onMessage(frame);
+    expect(messageModule.list.value).toHaveLength(0);
+    protocol.onMessage(goalCustomEvent('m1', makeGoalContent({ revision: 1 })));
+    protocol.onMessage(frame);
+    protocol.onMessage(frame);
+    expect(messageModule.list.value).toHaveLength(1);
+    expect(messageModule.list.value[0]).toMatchObject({ activityType: 'goal', content: { revision: 2 } });
+  });
+
   it('CUSTOM(goal) 每次均新增消息，支持同会话中多个 Goal 消息', () => {
     const { protocol, messageModule } = createProtocol();
     const first = makeGoalContent({ goal_id: 'goal-1', goal_version: 1 });

@@ -428,8 +428,8 @@ sinceVersion: 1.0.0
     ④ 遍历结束后，将剩余 assistantMessages 推入 list
        每个 assistant 组计算 pause 字段：
        pause = assistantMessages.some(m => m.property?.extra?.pause)
-    ⑤ 非分享模式下，末条为 user 且没有 loading: true 时追加 Loading 组
-       run.initialization 不进入助手组，仅在末尾且非分享时单独归入 Loading 组
+    ⑤ 非分享模式下，跳过末尾 loading / steerFailure 用户后，最后有效消息为已确认 user 或 run.initialization 时插入唯一 Loading 组
+       run.initialization 不进入助手组；仅当它是最后有效消息时单独归入 Loading 组并复用原活动对象
 ```
 
 **关键细节**：
@@ -480,7 +480,7 @@ AI 回复超出一屏时，本轮的用户提问组吸附在消息区顶部（`.
 
 ## 等待响应（Loading 自动注入）
 
-非分享模式下，末条消息为 `role: 'user'` 且未设置 `loading: true` 时，`useMessageGroup` 追加 Loading 组。`ChatContainer` 会按[目标状态和历史消息](/composables/use-message-group#goal-消息与等待占位)过滤多余的自动占位。分享时 `MessageContainer` 隐藏 Loading 组。
+非分享模式下，`useMessageGroup` 跳过末尾 `loading` / `steerFailure` 用户后，若最后有效消息仍是已确认 `role: 'user'` 或 `run.initialization`，则在有效组之后、未确认用户气泡之前插入唯一 Loading 组。`ChatContainer` 会按[目标状态和历史消息](/composables/use-message-group#goal-消息与等待占位)过滤多余的自动占位。分享和多选时 `MessageContainer` 还会隐藏未确认用户组。
 
 <div class="demo">
   <p style="margin: 0 0 4px; font-size: 12px; color: #979ba5;">用户消息已确认，等待助手回复</p>

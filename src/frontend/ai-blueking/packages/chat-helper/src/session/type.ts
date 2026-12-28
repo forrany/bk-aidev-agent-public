@@ -25,6 +25,7 @@
  */
 
 import type { ReasoningEffort } from '../agent/type';
+import type { IGoalInfo, IGoalInfoApi } from '../goal/type';
 import type { IMessage } from '../message';
 
 export enum SessionStatus {
@@ -68,6 +69,7 @@ export interface ISession<ITool = unknown, IAnchorPathResources = unknown> {
     }[];
   };
   sessionProperty?: {
+    goalInfo?: IGoalInfo | null;
     isAutoCalcPrompt?: boolean;
     isAutoClear?: boolean;
     labels?: string[];
@@ -102,6 +104,7 @@ export interface ISessionApi<IToolApi = unknown, IAnchorPathResourcesApi = unkno
     }[];
   };
   session_property?: {
+    goal_info?: IGoalInfoApi | null;
     is_auto_clac_prompt?: boolean;
     is_auto_clear?: boolean;
     labels?: string[];

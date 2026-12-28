@@ -2,11 +2,11 @@
   <div class="ai-goal-region">
     <template v-if="mode.card">
       <GoalProgress
-        v-if="mode.progress?.current"
-        :key="mode.card.messageId"
+        v-if="mode.activity && mode.progress?.current"
+        :key="mode.activity.messageId"
         :progress="mode.progress"
         :running="mode.card.content.goal_status === 'running'"
-        :tasks="mode.card.content.tasks"
+        :tasks="mode.activity.content.tasks"
         :tippy-options="tippyOptions"
       />
       <section

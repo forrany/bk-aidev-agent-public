@@ -860,6 +860,30 @@ describe('引导回显与中断边界', () => {
     expect(dismiss).toHaveBeenCalledOnce();
     expect(retry).not.toHaveBeenCalled();
   });
+  it('列表里失败的改道气泡显示发送失败和重试，不走待采纳列表', async () => {
+    const retry = vi.fn(async () => {});
+    const dismiss = vi.fn();
+    const { wrapper } = setup(true, {
+      messages: [
+        { ...user },
+        makeCard(),
+        {
+          ...user,
+          id: 'steer',
+          messageId: 'steer',
+          content: '改成日报',
+          steerFailure: { unconfirmed: false, retry, dismiss },
+        },
+      ],
+    });
+    expect(wrapper.find('.ai-goal-pending').exists()).toBe(false);
+    expect(wrapper.find('.ai-goal-pending-failed').text()).toBe('发送失败');
+    const actions = wrapper.findAll('.ai-goal-pending-actions button');
+    expect(actions.map(button => button.text())).toEqual(['重试', '移除']);
+    await actions[0].trigger('click');
+    expect(retry).toHaveBeenCalledOnce();
+    expect(dismiss).not.toHaveBeenCalled();
+  });
   it('只提供 dismiss 时目标气泡保持等待状态，仅可移除对应条目', async () => {
     const dismiss = vi.fn();
     const { wrapper } = setup(true, {

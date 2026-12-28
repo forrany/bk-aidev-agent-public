@@ -1,5 +1,3 @@
-import { ref } from 'vue';
-
 /*
  * Tencent is pleased to support the open source community by making
  * 蓝鲸智云PaaS平台 (BlueKing PaaS) available.
@@ -140,29 +138,9 @@ describe('useChatBootstrap initialize', () => {
   it('should reject concurrent callers when initialization fails', async () => {
     const { useChatHelper } = await import('@blueking/chat-helper');
 
-    vi.mocked(useChatHelper).mockImplementationOnce(() => ({
-      agent: {
-        getAgentInfo: vi.fn().mockRejectedValue(new Error('init failed')),
-        info: ref(null),
-        isChatting: ref(false),
-      } as any,
-      session: {
-        getSessions: vi.fn().mockResolvedValue(undefined),
-        list: ref([]),
-        current: ref(null),
-      } as any,
-      message: { list: ref([]) } as any,
-      http: {
-        reset: vi.fn(),
-        onError: vi.fn(),
-        agent: {},
-        session: {},
-        message: {},
-        fetchClient: {},
-      } as any,
-      reset: vi.fn(),
-      onError: vi.fn(),
-    }));
+    const helper = useChatHelper({ requestData: { urlPrefix: '/api/chat/' } });
+    vi.mocked(helper.agent.getAgentInfo).mockRejectedValueOnce(new Error('init failed'));
+    vi.mocked(useChatHelper).mockReturnValueOnce(helper);
 
     const { initialize, phase, error } = useChatBootstrap({
       url: '/api/chat/',

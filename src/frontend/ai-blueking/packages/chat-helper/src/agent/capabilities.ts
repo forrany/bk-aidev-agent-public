@@ -12,6 +12,8 @@ export type AgentMessageCapability = 'messageDelete' | 'messageEdit' | 'messageR
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 
+export const supportsGoal = (info?: IAgentInfo | null): boolean => info?.capabilities?.goalProtocol === 3;
+
 /** 明确给出 session_steer 时只看该值；缺失时 flow 关闭，其它类型开启。 */
 export const isSessionSteerEnabled = (info?: IAgentInfo | null): boolean => {
   const sessionSteer = info?.capabilities?.sessionSteer;
@@ -37,11 +39,13 @@ export const isMsgObservabilityEnabled = (info?: IAgentInfo | null): boolean =>
 
 export const transferAgentCapabilities = (raw: unknown): IAgentCapabilities | undefined => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { session_steer, msg_edit, msg_delete, msg_rebuild, session_fork, msg_observability, ...rest } = raw as Record<
+  const { goal_protocol, session_steer, msg_edit, msg_delete, msg_rebuild, session_fork, msg_observability, ...rest } = raw as Record<
     string,
     unknown
   >;
   const capabilities: IAgentCapabilities = { ...rest };
+  delete capabilities.goalProtocol;
+  if (typeof goal_protocol === 'number') capabilities.goalProtocol = goal_protocol;
   const sessionSteer = pickBooleanCapability(session_steer);
   const messageEdit = pickBooleanCapability(msg_edit);
   const messageDelete = pickBooleanCapability(msg_delete);

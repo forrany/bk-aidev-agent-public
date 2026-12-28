@@ -144,7 +144,7 @@
           v-bind="{
             messages,
             features: resolvedFeatures,
-            goalCard: goalMode.card,
+            goalCard: goalMode.activity,
             pendingSteers: directSteers,
             messageStatus,
             messageGroups,
@@ -434,7 +434,7 @@
     Shortcut,
     TagSchema,
   } from '../../types';
-  import type { OnGoalAction } from '../../types/goal';
+  import type { GoalView, OnGoalAction } from '../../types/goal';
   import type { IModelOption, ReasoningEffort } from '../chat-input/model-selector';
   import type { UserQuestionCardSlots } from '../chat-message/interrupt-message/user-question/user-question-card.vue';
   import type { Token } from 'markdown-it/index.js';
@@ -462,6 +462,8 @@
     onCustomTabChange?: (tab: CustomTab<CustomBkFlowTabData>) => Promise<any>;
     /** 提供回调时开放目标入口，已有目标和进度直接从 messages 渲染。 */
     onGoalAction?: OnGoalAction;
+    /** 可选运行时投影；未提供时沿用 messages 的完整活动快照。 */
+    goalView?: GoalView;
     openingRemark?: string;
     /** 运行中已提交、尚未被后端吸收的 Agent Steering 指令列表 */
     pendingSteers?: SteerPendingItem[];
@@ -1041,6 +1043,7 @@
   });
 
   defineExpose({
+    hasGoalIntent: (): boolean => Boolean(goalMode.composer?.submit),
     submitShortcut,
     selectedTab,
     addCustomTab,

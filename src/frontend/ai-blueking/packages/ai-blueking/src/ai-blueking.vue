@@ -91,6 +91,7 @@
             :model-selection-manager="modelSelection"
             :models="props.models"
             :on-custom-tab-change="props.onCustomTabChange"
+            :on-goal-action="props.onGoalAction"
             :placeholder="props.placeholder"
             :prompts="props.prompts"
             :render-mode="props.renderMode"

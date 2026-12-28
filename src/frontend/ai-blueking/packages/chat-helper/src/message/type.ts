@@ -452,6 +452,8 @@ export interface IMessageArtifact {
  * 该类型设计为灵活的结构，由外部调用方决定具体内容
  */
 export interface IMessageProperty {
+  /** A display marker, not a command to start a goal. */
+  goal_mode?: boolean;
   /** 其他扩展字段 */
   [key: string]: unknown;
   artifacts?: IMessageArtifact[];
@@ -660,9 +662,21 @@ export interface IToolMessageApi extends IBaseMessageApi {
 
 export interface IUserMessage extends IBaseMessage {
   content: IInputContent[] | string;
+  /** Local delivery state only. Never sent to session_content. */
+  loading?: boolean;
+  steerFailure?: {
+    checkOnly?: boolean;
+    dismiss: () => void;
+    retry?: () => Promise<void>;
+    unconfirmed: boolean;
+  };
   /** 消息属性，用于传递引用内容或快捷键相关信息 */
   property?: IMessageProperty;
   role: MessageRole.User;
+}
+
+export function isLocalSteer(row: IMessage): boolean {
+  return row.role === MessageRole.User && Boolean(row.loading || row.steerFailure);
 }
 
 export interface IUserMessageApi extends IBaseMessageApi {

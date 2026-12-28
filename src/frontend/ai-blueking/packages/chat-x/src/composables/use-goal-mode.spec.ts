@@ -73,6 +73,16 @@ function setup(active = true) {
 }
 
 describe('目标展示与输入', () => {
+  it('goalView 投影覆盖消息列表中的活动，空投影收起目标栏', async () => {
+    const projected = card(2);
+    const { props, mode } = setup();
+    props.goalView = { current: projected };
+    await nextTick();
+    expect(mode.card?.messageId).toBe(projected.messageId);
+    props.goalView = { current: null };
+    await nextTick();
+    expect(mode.card).toBeUndefined();
+  });
   it('仅靠活动消息展示，操作入口可随回调和只读状态切换', () => {
     const { props, mode, ui, run } = setup();
     expect(mode.card).toBe(props.messages[0]);

@@ -513,6 +513,17 @@ describe('UserMessage', () => {
       expect(wrapper.find('.mock-message-tools').exists()).toBe(false);
     });
 
+    it('steerFailure 时不应该渲染 MessageTools', () => {
+      wrapper = mount(UserMessage, {
+        props: {
+          content: '改成日报',
+          steerFailure: { unconfirmed: false, dismiss: vi.fn() },
+        },
+      });
+
+      expect(wrapper.find('.mock-message-tools').exists()).toBe(false);
+    });
+
     it('messageToolsStatus 为 Disabled 时应该渲染 MessageTools', () => {
       wrapper = mount(UserMessage, {
         props: {

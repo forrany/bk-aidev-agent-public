@@ -355,7 +355,7 @@ node node_modules/@blueking/chat-x/scripts/check-features-migration.mjs src
 - **分栏布局**：基于 `ResizeLayout`，侧栏固定从右侧展开且无内置折叠按钮；未传 `asideCollapsed` 时内部管理展开态，传入后严格受控，通过 `v-model:asideCollapsed` 回写。无文件时也可展开，由面板展示空态
 - **顶部分割线**：容器自身不再绘制 `border-top`。侧栏展开时的顶栏分割线由业务 Header（如 AI 小鲸 `ai-header`）在 `asideCollapsed === false` 时绘制，以保证贯穿全宽
 - **消息分组**：内置 `useMessageGroup`，自动分组、Tool 合并、Loading 注入
-- **输入区状态推导**优先保留 `MessageStatus.StopLoading`。其余情况下，分组中有普通占位 `LOADING_MESSAGE_ID`（`'__loading__'`）时使用 `MessageStatus.Fetching`，否则沿用外部 `messageStatus`。用户气泡的 `loading` 和[单轮初始化进度](/components/message/activity-message#单轮初始化进度)都不会触发该占位。
+- **输入区状态推导**优先保留 `MessageStatus.StopLoading`。其余情况下，分组中有普通占位 `LOADING_MESSAGE_ID`（`'__loading__'`）时使用 `MessageStatus.Fetching`，否则沿用外部 `messageStatus`。用户气泡自身的 `loading` 不会变成该占位；跳过末尾未确认用户后，若最后有效消息仍需等待回复，仍会插入 `__loading__`。 [单轮初始化进度](/components/message/activity-message#单轮初始化进度)没有占位 ID，不会强制输入框进入 `Fetching`。
 - **待审批发送阻塞**：存在 `AIDevToolApproval` 且为 `pending` / `draft` 时，输入区上方提示，并通过 `ChatInput.sendDisabledTip` 禁止发送
 - **待采纳输入**由接入方通过 `pendingSteers` 传入，采纳后移除对应条目。待审批、待答问询或输入区处于 `Disabled`、`StopLoading` 时禁用重试。生成中（`Pending`、`Streaming`、`Fetching`）还需开启 `features.sessionSteer` 才能重试。条目提供 `dismiss` 时，即使重试被禁用，用户仍可点击「移除」。
 - **附件草稿同步**：内部 `ChatInput` 的 `@upload-files-change` 原样转发为 `uploadFilesChange`，业务可跟踪待发送附件列表（加入、删除都会发出快照）
@@ -1325,6 +1325,7 @@ ai-chat-container（:data-ai-size="size"）
 | 属性名                    | 类型                                                                                     | 默认值    | 说明                                                                                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | onGoalAction | `OnGoalAction` | — | 接收[目标操作](/components/setup/goal-mode)。返回 `false` 或抛错时保留草稿 |
+| goalView | `GoalView` | — | 可选运行时投影；未提供时沿用 messages 中的完整目标活动快照 |
 | chatLoading               | `boolean`                                                                                | —         | 整体加载状态，`true` 时显示 Loading 遮罩                                                                                             |
 | features | `ChatFeatures` | `{}` | [功能开关与迁移表](#features)，支持运行时更新和分侧配置。 |
 | commonTippyOptions        | `AITippyProps`                                                                           | —         | 通用 Tippy 配置，注入到所有使用 `v-overflow-tips` 的子组件。原样透传，仅全屏态强制把 `appendTo` 改为全屏容器；未传 `appendTo` 时不注入该字段，各浮层沿用自身默认挂载点 |
@@ -1391,6 +1392,7 @@ ai-chat-container（:data-ai-size="size"）
 
 | 方法/属性名     | 类型                        | 说明           |
 | --------------- | --------------------------- | -------------- |
+| hasGoalIntent | `() => boolean` | 输入区当前是否有目标草稿待提交 |
 | submitShortcut | `(shortcut: Shortcut) => Promise<boolean>` | 新建、切换或退出目标时直接提交快捷指令。要求开启 `features.shortcuts` 且当前没有打开表单 |
 | selectedTab     | `Ref<CustomTab>`            | 当前选中的 Tab |
 | addCustomTab    | `(tab: CustomTab) => void`  | 添加自定义 Tab |

@@ -9,13 +9,15 @@
 
 import { type ComputedRef, type Ref, ref } from 'vue';
 
-import { MessageRole } from '@blueking/chat-helper';
+import { GoalStatus, isLocalSteer, MessageRole } from '@blueking/chat-helper';
 
 import { findLastUserMessageBefore } from '../../utils';
 import { ModelSelectionManager } from './model-selection-manager';
 
 import type { ChatBusinessConfig, IEventEmitter, SendMessageOptions } from './types';
+import type { GoalAction, GoalActionContext } from '../../types';
 import type {
+  GoalStart,
   IAgentModule,
   ILlmItem,
   IMessage,
@@ -82,7 +84,7 @@ export class ChatBusinessManager {
     }
 
     // 判断是否为第一条消息（消息列表只有 1 条用户消息）
-    const messageCount = this.messageModule.list.value.length;
+    const messageCount = this.messageModule.list.value.filter(row => !isLocalSteer(row)).length;
     if (messageCount !== 1) {
       return;
     }
@@ -384,7 +386,7 @@ export class ChatBusinessManager {
       }
 
       const originalMessage = messages[messageIndex];
-      if (originalMessage.role !== MessageRole.User) {
+      if (originalMessage.role !== MessageRole.User || isLocalSteer(originalMessage)) {
         throw new Error('Can only regenerate from user messages');
       }
 
@@ -458,7 +460,7 @@ export class ChatBusinessManager {
       }
 
       const originalMessage = messages[messageIndex];
-      if (originalMessage.role !== MessageRole.User) {
+      if (originalMessage.role !== MessageRole.User || isLocalSteer(originalMessage)) {
         throw new Error('Can only resend user messages');
       }
 
@@ -533,6 +535,7 @@ export class ChatBusinessManager {
     content: IUserMessage['content'],
     sessionCode: string,
     options: SendMessageOptions = {},
+    goalStart?: GoalStart,
   ): Promise<void> {
     try {
       if (!sessionCode) {
@@ -555,10 +558,13 @@ export class ChatBusinessManager {
         options.property,
         this.resolveChatModel(options.model),
         this.resolveChatReasoningEffort(),
+        ...(goalStart ? [goalStart] : []),
       );
 
       // 自动重命名：当第一条消息发送成功后
-      this.autoRenameSessionIfNeeded(sessionCode);
+      if (!goalStart || this.sessionModule?.current.value?.sessionCode === sessionCode) {
+        this.autoRenameSessionIfNeeded(sessionCode);
+      }
 
       // 注意：chat() 是流式的，完成会在 protocol 的 onDone 中处理
     } catch (error) {
@@ -572,6 +578,49 @@ export class ChatBusinessManager {
 
       throw error;
     }
+  }
+
+  /** Goal 命令只使用当前 helper 的执行绑定。切换前必须确认旧目标已被取消。 */
+  async submitGoal(
+    kind: GoalAction['kind'],
+    sessionCode: string,
+    getInput: (steering: boolean) => GoalActionContext['input'],
+    canSteer: boolean,
+    current: () => boolean,
+  ): Promise<void> {
+    const agent = this.agentModule;
+    const target = agent.goal.goalInfo.value;
+    const hasTarget = target && target.goalStatus !== GoalStatus.Cancelled && target.goalStatus !== GoalStatus.Completed;
+    if (!current() || !agent.goal.enabled.value || (kind === 'create' ? hasTarget : !hasTarget)) {
+      throw new Error('目标已变化，请刷新后重试');
+    }
+    if (kind === 'pause' || kind === 'delete' || kind === 'switch') {
+      if (!target || (kind === 'pause' && target.goalStatus !== GoalStatus.Running)) throw new Error('目标不可操作');
+      await agent.controlGoal(sessionCode, kind === 'pause' ? 'pause_goal' : 'cancel_goal', target);
+      if (kind !== 'switch') return;
+      if (!current() || agent.goal.goalInfo.value) throw new Error('旧目标尚未确认取消');
+    }
+    const mode = kind === 'exit' ? 'cancel' : 'enable';
+    const pausedEdit = kind === 'edit' && target?.goalStatus === GoalStatus.Paused;
+    const steering = agent.isChatting.value && !pausedEdit;
+    if (steering) {
+      if (!target || !canSteer || (kind !== 'edit' && kind !== 'exit')) throw new Error('当前执行不支持目标引导');
+      const input = getInput(true);
+      if (!input) throw new Error('缺少目标输入');
+      await agent.steer({
+        ...input, sessionCode, model: this.resolveChatModel(), reasoningEffort: this.resolveChatReasoningEffort(), optimistic: true,
+        goal: { goalId: target.goalId, goalVersion: target.goalVersion, runId: target.runId, mode },
+      });
+      return;
+    }
+    if ((kind === 'edit' && !pausedEdit) || (kind === 'exit' && target?.goalStatus === GoalStatus.Running)) {
+      throw new Error('请等待当前目标接管完成');
+    }
+    const input = getInput(false);
+    if (!input || !current()) throw new Error('目标输入不可用');
+    await this.sendMessage(input.content, sessionCode, input, {
+      mode, ...(pausedEdit && target ? { previous: target } : {}),
+    });
   }
 
   /**
@@ -591,6 +640,7 @@ export class ChatBusinessManager {
       await this.agentModule.steer({
         content,
         sessionCode,
+        optimistic: true,
         property: options.property,
         model: this.resolveChatModel(options.model),
         reasoningEffort: this.resolveChatReasoningEffort(),

@@ -20,6 +20,7 @@ import type {
   IRequestOptions,
   IShortcut,
   OnCustomTabChange,
+  OnGoalAction,
 } from '../types';
 import type { IAgentInfo, ILlmItem, ISession } from '@blueking/chat-helper';
 import type { RenderMode, TagSchema } from '@blueking/chat-x';
@@ -215,6 +216,8 @@ export interface ChatBotProps {
 
   /** 覆盖默认 Flow 节点详情拉取；未传则使用内置逻辑 */
   onCustomTabChange?: OnCustomTabChange;
+  /** 可选覆盖内置 Goal v3 命令；未声明协议能力时只读。 */
+  onGoalAction?: OnGoalAction;
 
   /** 输入框占位文本 */
   placeholder?: string;

@@ -58,6 +58,40 @@ const pendingApprovalStatusSet = new Set([APPROVAL_STATUS.PENDING, APPROVAL_STAT
 const isRunInitialization = (message: Message) =>
   message.role === MessageRole.Activity && message.activityType === MessageContentType.RunInitialization;
 
+export const isUnconfirmedUser = (message?: Message): boolean =>
+  message?.role === MessageRole.User && Boolean(message.loading || message.steerFailure);
+
+const selectableUser = (group: MessageGroup): boolean =>
+  group.type === MessageRole.User && !isUnconfirmedUser(group.messages[0]);
+
+const createLoadingGroup = (lastConfirmed: Message): MessageGroup => ({
+  messages: [
+    lastConfirmed.role === MessageRole.User
+      ? {
+          role: MessageRole.Loading,
+          content: '',
+          status: MessageStatus.Pending,
+          messageId: '',
+          id: LOADING_MESSAGE_ID,
+          uid: generateUUID(),
+        }
+      : lastConfirmed,
+  ],
+  type: MessageRole.Loading,
+  isHover: false,
+  checked: false,
+  uid: generateUUID(),
+});
+
+/** 合成 Loading 插在最后有效组之后、尾部未确认用户气泡之前。 */
+const insertLoadingGroup = (list: MessageGroup[], lastConfirmed: Message): void => {
+  const group = createLoadingGroup(lastConfirmed);
+  const insertAt = list.findLastIndex(item => !isUnconfirmedUser(item.messages[0]));
+  if (insertAt === -1) list.unshift(group);
+  else if (insertAt < list.length - 1) list.splice(insertAt + 1, 0, group);
+  else list.push(group);
+};
+
 /**
  * 从后往前查找最近一条仍在等待用户响应（outcome=interrupt）的 UserQuestion 中断。
  * 供 ChatContainer 在 chat-input 上方渲染交互浮层。
@@ -110,6 +144,7 @@ export const useMessageGroup = (options: {
     let assistantMessages: Message[] = [];
     const list: MessageGroup[] = [];
     for (const message of options.messages.value) {
+      if (isUnconfirmedUser(message) && (isShareMode.value || toValue(options.renderMode) === RenderMode.Share)) continue;
       // 使用方可直接传入只读快照。此时消息列表沿用已有的 id 作为渲染键。
       if (!message?.uid && !isReadonly(message) && Object.isExtensible(message)) {
         message.uid = generateUUID();
@@ -168,28 +203,14 @@ export const useMessageGroup = (options: {
         pause: assistantMessages?.some(m => m.property?.extra?.pause) ?? false,
       });
     }
-    const last = options.messages.value.at(-1);
-    // 待采纳输入已有气泡内的等待图标，只有确认后的用户消息才追加助手占位。
-    const waitingForReply = last?.role === MessageRole.User && !last.loading;
-    if (last && (waitingForReply || isRunInitialization(last)) && toValue(options.renderMode) !== RenderMode.Share) {
-      // 只有等待首条响应的占位才使用 LOADING_MESSAGE_ID。初始化事件沿用原对象，接收 helper 的原地更新。
-      const loadingMessage: Message = last.role === MessageRole.User
-        ? {
-            role: MessageRole.Loading,
-            content: '',
-            status: MessageStatus.Pending,
-            messageId: '',
-            id: LOADING_MESSAGE_ID,
-            uid: generateUUID(),
-          }
-        : last;
-      list.push({
-        messages: [loadingMessage],
-        type: MessageRole.Loading,
-        isHover: false,
-        checked: false,
-        uid: generateUUID(),
-      });
+    const lastConfirmed = options.messages.value.findLast(message => !isUnconfirmedUser(message));
+    // 跳过末尾等待或失败的用户气泡后，仍按最后有效消息决定是否需要助手占位。
+    if (
+      lastConfirmed &&
+      (lastConfirmed.role === MessageRole.User || isRunInitialization(lastConfirmed)) &&
+      toValue(options.renderMode) !== RenderMode.Share
+    ) {
+      insertLoadingGroup(list, lastConfirmed);
     }
     messageGroups.value = list;
   });
@@ -228,7 +249,7 @@ export const useMessageGroup = (options: {
    * 是否为全选
    */
   const isAllSelected = computed(() => {
-    return messageGroups.value?.filter(group => group.type === MessageRole.User).every(group => group.checked);
+    return messageGroups.value?.filter(selectableUser).every(group => group.checked);
   });
 
   /**
@@ -237,7 +258,7 @@ export const useMessageGroup = (options: {
    */
   const onToggleShareAll = (isAllSelected: boolean) => {
     options.selectedUserMessages.value = isAllSelected
-      ? messageGroups.value?.filter(group => group.type === MessageRole.User).flatMap(group => group.messages)
+      ? messageGroups.value?.filter(selectableUser).flatMap(group => group.messages)
       : [];
   };
   /**
@@ -255,7 +276,7 @@ export const useMessageGroup = (options: {
   const onConfirmShare = () => {
     return (
       messageGroups.value
-        ?.filter(group => group.checked && group.type === MessageRole.User)
+        ?.filter(group => group.checked && selectableUser(group))
         .flatMap(group => group.messages) ?? []
     );
   };
@@ -265,14 +286,14 @@ export const useMessageGroup = (options: {
     selectedList => {
       if (!messageGroups.value.length) return;
       for (const [index, group] of messageGroups.value.entries()) {
-        if (group.type === MessageRole.Assistant) {
+        if (group.type === MessageRole.Assistant || isUnconfirmedUser(group.messages[0])) {
           continue;
         }
         const isChecked = selectedList?.some(m => group.messages.some(s => m.id === s.id)) ?? false;
         group.checked = isChecked;
         if (group.type === MessageRole.User) {
           const relatedGroup = messageGroups.value.at(index + 1);
-          if (relatedGroup) {
+          if (relatedGroup && relatedGroup.type !== MessageRole.User) {
             relatedGroup.checked = isChecked;
           }
         }

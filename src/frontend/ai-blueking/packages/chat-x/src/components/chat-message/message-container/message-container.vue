@@ -51,7 +51,7 @@
             <MessageProcessList
               :enabled="shouldShowMessageProcess(group)"
               :features="resolvedFeatures"
-              :generating="isGenerating && groupIndex === visibleMessageGroups.length - 1"
+              :generating="isGenerating && groupIndex === generatingGroupIndex"
               :messages="group.messages"
               :request-created-at="resolveRequestCreatedAt(groupIndex)"
             >
@@ -85,6 +85,11 @@
                       </template>
                     </MessageRender>
                   </slot>
+                  <SteerActions
+                    v-if="message.role === MessageRole.User && message.steerFailure"
+                    v-bind="message.steerFailure"
+                    :disabled="steerRetryDisabled"
+                  />
                 </div>
               </template>
             </MessageProcessList>
@@ -167,6 +172,7 @@
   import { CONST_MESSAGE_TOOLS, CONST_UPDATE_TOOLS, RenderMode } from '../../../common';
   import { type MessageGroup, useClipboard, useContainerScrollProvider } from '../../../composables';
   import { isGoalActivity, isMessageListItem } from '../../../composables/goal/goal-message';
+  import { isUnconfirmedUser } from '../../../composables/use-message-group';
   import { findMessageGroupElement } from '../../../composables/use-message-minimap';
   import { ArrowDownIcon, CloseCircleIcon } from '../../../icons';
   import { t } from '../../../lang/lang';
@@ -186,6 +192,7 @@
     shouldShowMessageProcess,
   } from '../message-process/message-process-status';
   import MessageRender from '../message-render/message-render.vue';
+  import SteerActions from '../user-message/steer-actions.vue';
   import { getVisibleMessageGroups } from './get-visible-message-groups';
   import { guardMessageActions } from './message-actions';
 
@@ -324,7 +331,15 @@
     container.scrollTo({ top: anchor.offsetTop, behavior: 'smooth' });
   };
 
-  const visibleMessageGroups = computed(() => getVisibleMessageGroups(props.messageGroups, props.renderMode, props.messageStatus));
+  const visibleMessageGroups = computed(() => {
+    const groups = getVisibleMessageGroups(props.messageGroups, props.renderMode, props.messageStatus);
+    return props.enableSelection || props.renderMode === RenderMode.Share
+      ? groups.filter(group => !isUnconfirmedUser(group.messages[0]))
+      : groups;
+  });
+  const generatingGroupIndex = computed(() =>
+    visibleMessageGroups.value.findLastIndex(group => !isUnconfirmedUser(group.messages[0])),
+  );
   const showSteers = computed(() => props.pendingSteers?.length && !props.enableSelection && props.renderMode !== RenderMode.Share);
 
   /** 按问答轮次切分：每个用户消息组开启新一轮，保留全局下标供生成态 / 请求时间等按序号判断 */
@@ -340,7 +355,8 @@
 
   /** 分享态与多选态需要完整浏览和勾选，不吸附 */
   const isStickyGroup = (group: MessageGroup) =>
-    group.type === MessageRole.User && props.renderMode !== RenderMode.Share && !props.enableSelection;
+    group.type === MessageRole.User && !isUnconfirmedUser(group.messages[0]) &&
+    props.renderMode !== RenderMode.Share && !props.enableSelection;
 
   /** 分叉点分隔线只是提示，不参与勾选 */
   const hasSelectionCheckbox = (group: MessageGroup) =>
@@ -454,7 +470,7 @@
       if (group === selectedGroup) {
         group.checked = checked;
         const relatedGroup = isUserGroup ? props.messageGroups.at(index + 1) : props.messageGroups.at(index - 1);
-        if (relatedGroup) {
+        if (relatedGroup && relatedGroup.type !== selectedGroup.type && !isUnconfirmedUser(relatedGroup.messages[0])) {
           relatedGroup.checked = checked;
         }
       }
@@ -504,7 +520,7 @@
     message,
     features: resolvedFeatures.value,
     messageTools: props.userMessageTools,
-    messageToolsStatus: props.messageToolsStatus,
+    messageToolsStatus: isUnconfirmedUser(message) ? MessageToolsStatus.Hidden : props.messageToolsStatus,
     onAction: (tool: IToolBtn) => messageActions.onUserAction(tool, message),
     // 分享态是只读浏览；未接入回调时分隔线也不应呈现为可点击
     onForkSourceClick:

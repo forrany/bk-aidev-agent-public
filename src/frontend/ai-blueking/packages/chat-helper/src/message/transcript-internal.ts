@@ -25,7 +25,9 @@
  */
 import { isRef, toRaw, watch, type Ref } from 'vue';
 
-import { type IMessage, MessageRole } from './type';
+import { retainGoalProgress } from './goal';
+import { SteerTranscript } from './steer-transcript';
+import { type IMessage, isLocalSteer, MessageRole } from './type';
 
 import type { IMediatorModule } from '../mediator';
 
@@ -54,6 +56,7 @@ export interface IStreamTicket {
 }
 
 export interface ITranscriptController {
+  readonly steers: SteerTranscript;
   acceptSnapshot(rows: IMessage[], source: IStreamTicket | undefined): void;
   acceptStandaloneSnapshot(rows: IMessage[]): void;
   bindSelection(): void;
@@ -211,6 +214,7 @@ interface IDeleteBatch {
 
 interface IClearGroup {
   canNotify: boolean;
+  localSteers: Set<IMessage>;
   completed: boolean;
   enrollmentInProgress: number;
   firstError: unknown;
@@ -227,6 +231,7 @@ class TranscriptController implements ITranscriptController {
   private listGeneration = 0;
   private lifecycle = 0;
   private selection = 0;
+  readonly steers = new SteerTranscript(() => this.state.list.value, row => this.plusMessage(row));
   private latestRead: IReadTicket | null = null;
   private expectedAssignment: IMessage[] | null = null;
   private selectionBound = false;
@@ -283,6 +288,7 @@ class TranscriptController implements ITranscriptController {
           if (next === prev) {
             return;
           }
+          this.steers.leave(prev);
           this.selection += 1;
           this.listGeneration += 1;
           this.lastSampledCode = next ?? null;
@@ -323,10 +329,12 @@ class TranscriptController implements ITranscriptController {
   }
 
   invalidateSession(code: string): void {
+    this.steers.clear(code);
     this.detachOwner(code);
   }
 
   unbindForSessionReset(): void {
+    this.steers.clear();
     this.ensureSelection();
     this.detachAllLiveRecords();
     this.advanceGeneration();
@@ -473,6 +481,7 @@ class TranscriptController implements ITranscriptController {
           throw new Error('Message list response contains a conflicting session_code');
         }
         const merged = this.mergeReadResult(res, ticket);
+        this.restoreTranscript(merged, sessionCode);
         this.advanceGeneration();
         this.owner = sessionCode;
         this.resetPositions();
@@ -499,7 +508,7 @@ class TranscriptController implements ITranscriptController {
     if (owner === null) {
       throw new Error('Cannot delete messages without a proven transcript owner');
     }
-    const resolved = this.resolveCanonicalTargets(messages, owner);
+    const resolved = this.resolveCanonicalTargets(messages.filter(row => !isLocalSteer(row)), owner);
     const userTargets = resolved.filter(item => item.role === MessageRole.User);
     if (userTargets.length === 0) {
       return;
@@ -526,6 +535,7 @@ class TranscriptController implements ITranscriptController {
       return;
     }
     const group = this.joinClearGroup(owner);
+    snapshot.filter(isLocalSteer).forEach(row => group.localSteers.add(rawRow(row)));
     group.enrollmentInProgress += 1;
     try {
       const unsettled = this.pendingDeletes.get(owner) ?? [];
@@ -535,7 +545,7 @@ class TranscriptController implements ITranscriptController {
         }
       }
       const uncovered = this.uncoveredTargets(owner, snapshot);
-      const userTargets = uncovered.filter(item => item.role === MessageRole.User);
+      const userTargets = uncovered.filter(item => item.role === MessageRole.User && !isLocalSteer(item));
       const localOnly = uncovered.length > 0 && userTargets.length === 0;
       if (userTargets.some(item => !hasPersistedId(item.id))) {
         throw new Error('Cannot delete messages before they are persisted');
@@ -584,7 +594,12 @@ class TranscriptController implements ITranscriptController {
     if (rows.length === 0) {
       this.initializeOwnerOnEmptyAppend(message);
     }
-    rows.push(message);
+    if (isLocalSteer(message)) {
+      rows.push(message);
+      return true;
+    }
+    const last = rows.findLastIndex(row => !isLocalSteer(row));
+    rows.splice(last + 1, 0, message);
     this.assignAppendPosition(message);
     if (
       this.latestRead &&
@@ -672,12 +687,18 @@ class TranscriptController implements ITranscriptController {
     return this.canMutateForSession(sessionCode);
   }
 
+  private restoreTranscript(rows: IMessage[], sessionCode: string): void {
+    if (this.owner === sessionCode) retainGoalProgress(rows, this.state.list.value);
+    this.steers.merge(rows, sessionCode);
+  }
+
   private commitSnapshot(rows: IMessage[], owner: string | null, source: IStreamTicket | undefined): void {
     if (source) {
       this.supersedeReadForOwner(source.sessionCode);
     } else {
       this.invalidateRead();
     }
+    if (owner) this.restoreTranscript(rows, owner);
     this.advanceGeneration();
     this.owner = owner;
     this.resetPositions();
@@ -1038,6 +1059,7 @@ class TranscriptController implements ITranscriptController {
       firstError: undefined,
       completed: false,
       canNotify: true,
+      localSteers: new Set(),
       promise,
       resolve,
       reject,
@@ -1078,6 +1100,7 @@ class TranscriptController implements ITranscriptController {
       return;
     }
     if (group.canNotify && group.owner && group.lifecycle === this.lifecycle) {
+      this.steers.clear(group.owner, group.localSteers);
       this.state.clearRevision.value += 1;
       this.state.clearedMessagesEvent.value = {
         seq: this.state.clearedMessagesEvent.value.seq + 1,
@@ -1251,6 +1274,7 @@ class TranscriptController implements ITranscriptController {
       return;
     }
     if (code !== this.lastSampledCode) {
+      this.steers.leave(this.lastSampledCode);
       this.selection += 1;
       this.listGeneration += 1;
       this.lastSampledCode = code;

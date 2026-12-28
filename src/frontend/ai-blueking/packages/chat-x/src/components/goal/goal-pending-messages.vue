@@ -14,34 +14,18 @@
         :message-tools-status="MessageToolsStatus.Hidden"
         :property="item.property"
       />
-      <div
+      <SteerActions
         v-if="item.retry || item.dismiss"
-        class="ai-goal-pending-actions"
-      >
-        <template v-if="item.retry">
-          <span class="ai-goal-pending-failed">{{ t('发送失败') }}</span>
-          <button
-            :disabled="disabled"
-            type="button"
-            @click="!disabled && item.retry()"
-          >
-            {{ t('重试') }}
-          </button>
-        </template>
-        <button
-          v-if="item.dismiss"
-          type="button"
-          @click="item.dismiss()"
-        >
-          {{ t('移除') }}
-        </button>
-      </div>
+        :disabled="disabled"
+        :retry="item.retry"
+        :dismiss="item.dismiss"
+      />
     </div>
   </div>
 </template>
 <script setup lang="ts">
-  import { t } from '../../lang/lang';
   import { MessageToolsStatus } from '../../types';
+  import SteerActions from '../chat-message/user-message/steer-actions.vue';
   import UserMessage from '../chat-message/user-message/user-message.vue';
 
   import type { SteerPendingItem } from '../chat-input/steer-pending-list';
@@ -55,27 +39,5 @@
     gap: 8px;
     width: 100%;
     padding: 8px 0;
-
-    &-actions {
-      margin-top: 4px;
-      font-size: var(--ai-font-size, 12px);
-      text-align: right;
-    }
-
-    &-failed {
-      color: #ea3636;
-    }
-
-    button {
-      color: #3a84ff;
-      cursor: pointer;
-      background: none;
-      border: 0;
-
-      &:disabled {
-        color: #c4c6cc;
-        cursor: not-allowed;
-      }
-    }
   }
 </style>

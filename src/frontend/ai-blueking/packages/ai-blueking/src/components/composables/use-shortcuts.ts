@@ -9,6 +9,7 @@
 
 import { computed, watch } from 'vue';
 import type { ComputedRef, Ref } from 'vue';
+import { SteerDeliveryError } from '@blueking/chat-helper';
 
 import type { ShortcutManager } from '../../manager/business/shortcut-manager';
 import type { IShortcut } from '../../manager/business/types';
@@ -30,6 +31,7 @@ export interface UseShortcutsParams {
   reportError: ReportChatBotError;
   selectedShortcut: Ref<null | (Shortcut & { supportUpload?: ISupportUpload })>;
   shortcutManager: Ref<null | ShortcutManager>;
+  submitGoalShortcut?: (shortcut: Shortcut) => Promise<boolean> | undefined;
 }
 
 export interface UseShortcutsReturn {
@@ -171,6 +173,7 @@ export function useShortcuts(params: UseShortcutsParams): UseShortcutsReturn {
     } catch (error) {
       // 改道可能需要等待 RUN_STARTED，迟到失败不能覆盖新会话或新选中的指令。
       if (
+        !(error instanceof SteerDeliveryError) &&
         !selectedShortcut.value &&
         params.chatHelper.value === helper &&
         helper?.session.current.value?.sessionCode === sessionCode
@@ -216,6 +219,11 @@ export function useShortcuts(params: UseShortcutsParams): UseShortcutsReturn {
     const message = shortcutData.name;
 
     try {
+      const goalSubmission = params.submitGoalShortcut?.({ ...shortcutData, formModel });
+      if (goalSubmission) {
+        await goalSubmission;
+        return;
+      }
       await doSendMessage(message, { property });
     } catch (error) {
       reportError(error, 'Failed to send shortcut directly');

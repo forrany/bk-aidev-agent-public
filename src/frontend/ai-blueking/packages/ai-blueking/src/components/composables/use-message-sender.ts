@@ -10,7 +10,7 @@
 import { computed, shallowRef, watch } from 'vue';
 import type { ComputedRef, Ref, ShallowRef } from 'vue';
 
-import { hasPendingHitlInterrupt, isSessionSteerEnabled } from '@blueking/chat-helper';
+import { hasPendingHitlInterrupt, isSessionSteerEnabled, SteerDeliveryError } from '@blueking/chat-helper';
 
 import { applyRequestOptionsContext, buildDocSchemaPayload } from '../../utils';
 import type { ChatBusinessManager } from '../../manager/business/chat-business-manager';
@@ -48,6 +48,19 @@ interface SendOptions {
   composerDoc?: TagSchema;
   /** 通过发送检查后再关闭快捷表单，避免拦截时丢失输入。 */
   onAccepted?: () => void;
+}
+
+export function buildInputProperty(
+  docSchema: TagSchema,
+  cite?: string,
+  command?: string,
+): Record<string, unknown> | undefined {
+  const doc = buildDocSchemaPayload(docSchema);
+  if (!cite && !command && !doc) return;
+  return {
+    ...(cite || command ? { extra: { ...(cite && { cite }), ...(command && { command }) } } : {}),
+    ...(doc && { docSchema: doc }),
+  };
 }
 
 export interface UseMessageSenderReturn {
@@ -541,7 +554,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
     try {
       await manager.steerMessage(message, sessionCode, request);
     } catch (error) {
-      restore?.(property);
+      if (!(error instanceof SteerDeliveryError)) restore?.(property);
       throw error;
     }
   };
@@ -562,21 +575,9 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
         return;
       }
 
-      const extra: Record<string, unknown> = {};
-      if (cite.value) extra.cite = cite.value;
-      if (selectedShortcut.value) extra.command = selectedShortcut.value.id;
-      // 不再写 extra.resources —— 新协议统一走 property.docSchema
-
-      // 上传文件的 artifact 标签由 chat-x 在发送前注入进 docSchema，这里只透传
-      const docSchemaPayload = buildDocSchemaPayload(docSchema);
-      const property = {
-        ...(Object.keys(extra).length ? { extra } : {}),
-        ...(docSchemaPayload ? { docSchema: docSchemaPayload } : {}),
-      };
-
       await doSendMessage(content, {
         composerDoc: docSchema,
-        property: Object.keys(property).length ? property : undefined,
+        property: buildInputProperty(docSchema, cite.value, selectedShortcut.value?.id),
       });
     } catch (error) {
       reportError(error, 'Failed to send message');

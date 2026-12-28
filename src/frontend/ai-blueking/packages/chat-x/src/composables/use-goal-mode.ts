@@ -31,7 +31,7 @@ import { latestGoalActivity } from './goal/goal-message';
 import { selectGoalProgress } from './goal/goal-progress';
 
 import type { Message } from '../ag-ui/types';
-import type { ChatFeatures, GoalAction, GoalComposer, GoalDraft, OnGoalAction } from '../types';
+import type { ChatFeatures, GoalAction, GoalComposer, GoalDraft, OnGoalAction, GoalTarget, GoalView } from '../types';
 
 export type GoalMode = ReturnType<typeof useGoalMode>;
 
@@ -40,6 +40,7 @@ export interface GoalModeProps {
   messages: Message[];
   messageStatus?: MessageStatus;
   onGoalAction?: OnGoalAction;
+  goalView?: GoalView;
   sendDisabledTip?: string;
 }
 
@@ -50,15 +51,22 @@ export function useGoalMode(
   props: GoalModeProps,
   options: { interrupted?: () => boolean; readOnly?: () => boolean } = {},
 ) {
-  const latestGoal = computed(() => latestGoalActivity(props.messages));
+  const latestGoal = computed(() =>
+    props.goalView ? (props.goalView.current ?? undefined) : latestGoalActivity(props.messages),
+  );
   // 保留终态供消息列表判断是否显示等待占位，同时收起目标栏和输入标签。
   const latestGoalStatus = computed(() => latestGoal.value?.content.goal_status);
   const card = computed(() => {
     if (latestGoalStatus.value !== 'cancelled' && latestGoalStatus.value !== 'completed') return latestGoal.value;
   });
   const interrupted = computed(() => Boolean(options.interrupted?.()));
-  const progress = computed(() => card.value && selectGoalProgress(card.value.content, interrupted.value));
-  const enabled = computed(() => Boolean(props.onGoalAction) && !options.readOnly?.());
+  const activity = computed(() => (card.value?.activityType ? card.value : undefined));
+  const progress = computed(() => activity.value && selectGoalProgress(activity.value.content, interrupted.value));
+  const enabled = computed(
+    () =>
+      Boolean(props.goalView?.onAction || (props.onGoalAction && (!card.value || activity.value))) &&
+      !options.readOnly?.(),
+  );
   const intent = shallowRef<'create' | 'exit' | 'normal'>('normal');
   const editing = shallowRef(false);
   const editText = shallowRef('');
@@ -87,13 +95,14 @@ export function useGoalMode(
     resolveConfirmation = undefined;
   }
 
-  async function dispatch(action: GoalAction): Promise<boolean> {
+  async function dispatch(action: GoalAction<GoalTarget>): Promise<boolean> {
     if (disposed || busy.value || locked.value) return false;
     error.value = '';
     // 确认框与回调共用一次提交锁，避免确认后到回调开始之间重复触发。
     busy.value = true;
     try {
       if (action.kind === 'delete' || action.kind === 'switch') {
+        const runId = props.goalView?.runId;
         confirm.value = action.kind;
         const confirmed = await new Promise<boolean>(resolve => {
           resolveConfirmation = resolve;
@@ -105,6 +114,7 @@ export function useGoalMode(
           !confirmed ||
           disposed ||
           locked.value ||
+          props.goalView?.runId !== runId ||
           message?.content.goal_id !== action.message.content.goal_id ||
           message.content.goal_version !== action.message.content.goal_version
         )
@@ -113,8 +123,10 @@ export function useGoalMode(
         // 同一条消息可能在确认期间被使用方替换为更新的进度。
         action = { ...action, message };
       }
-      if (!props.onGoalAction) return false;
-      const accepted = await props.onGoalAction(action);
+      const dispatchView = props.goalView?.onAction;
+      if (!dispatchView && (!props.onGoalAction || ('message' in action && !('messageId' in action.message))))
+        return false;
+      const accepted = dispatchView ? await dispatchView(action) : await props.onGoalAction!(action as GoalAction);
       return !disposed && accepted !== false;
     } catch {
       if (!disposed) error.value = t('目标操作失败，请重试');
@@ -210,6 +222,11 @@ export function useGoalMode(
   watch(locked, value => {
     if (value) closeConfirm();
   });
+  watch(
+    () => props.goalView?.runId,
+    () => closeConfirm(),
+    { flush: 'sync' },
+  );
   watch(enabled, value => {
     if (!value) {
       intent.value = 'normal';
@@ -223,6 +240,7 @@ export function useGoalMode(
 
   return proxyRefs({
     card,
+    activity,
     latestGoalStatus,
     progress,
     composer,

@@ -23,7 +23,7 @@
  * CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
  * IN THE SOFTWARE.
  */
-import type { GoalActivityMessage, UserMessage } from '../ag-ui/types';
+import type { GoalActivityMessage, GoalContent, UserMessage } from '../ag-ui/types';
 import type { ReasoningEffort } from '../components/chat-input/model-selector/types';
 import type { TagSchema } from './input';
 import type { Shortcut } from './shortcut';
@@ -32,13 +32,29 @@ import type { Shortcut } from './shortcut';
  * 交互发生时的消息和草稿。涉及已有目标的操作传回原消息，便于使用方校验操作对象。
  * 确认切换只触发一次 switch，具体的停止和新建流程由使用方处理。
  */
-export type GoalAction =
-  | { content: string; kind: 'edit'; message: GoalActivityMessage }
+export type GoalAction<T = GoalActivityMessage> =
+  | { content: string; kind: 'edit'; message: T }
   | { draft: GoalDraft; kind: 'create' }
-  | { draft: GoalDraft; kind: 'exit'; message: GoalActivityMessage }
-  | { draft: GoalDraft; kind: 'switch'; message: GoalActivityMessage }
-  | { kind: 'delete'; message: GoalActivityMessage }
-  | { kind: 'pause'; message: GoalActivityMessage };
+  | { draft: GoalDraft; kind: 'exit'; message: T }
+  | { draft: GoalDraft; kind: 'switch'; message: T }
+  | { kind: 'delete'; message: T }
+  | { kind: 'pause'; message: T };
+
+/** 会话摘要没有活动 ID、任务或修订号，不能冒充一条历史消息。 */
+export type GoalTarget =
+  | GoalActivityMessage
+  | {
+      content: Omit<GoalContent, 'revision' | 'tasks' | 'reason'>;
+      messageId?: never;
+      activityType?: never;
+    };
+
+export interface GoalView {
+  current: GoalTarget | null;
+  /** 执行更换时使打开的确认框失效，不能用上一轮的确认控制新执行。 */
+  runId?: string;
+  onAction?: (action: GoalAction<GoalTarget>) => ReturnType<OnGoalAction>;
+}
 
 /** ChatInput 只消费本次输入需要的状态，不从历史气泡推断模式。 */
 export interface GoalComposer {
