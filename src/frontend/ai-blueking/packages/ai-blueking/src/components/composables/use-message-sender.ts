@@ -100,6 +100,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
   const userInput = shallowRef<string | TagSchema>([[]]);
   const cite = shallowRef('');
   // info 可能在生成中才返回，输入框、提交和重试都应读取最新能力。
+  const pausePending = () => chatHelper.value?.agent?.goal?.pausePending?.value;
   const canSteerByCapability = computed(() => isSessionSteerEnabled(chatHelper.value?.agent?.info?.value));
   const isSteerEnabled = computed(() => canSteerByCapability.value && (enableSteer?.() ?? true));
   const getSessionCode = () => chatHelper.value?.session.current?.value?.sessionCode;
@@ -455,7 +456,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
         dismiss();
         return;
       }
-      if (retrying || !manager || sessionCode !== getSessionCode()) {
+      if (pausePending() || retrying || !manager || sessionCode !== getSessionCode()) {
         return;
       }
       if (!canSteerByCapability.value || (helper.agent.isChatting.value && !isSteerEnabled.value)) {
@@ -526,6 +527,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
   const doSendMessage = async (content: UserMessage['content'], options: SendOptions = {}): Promise<void> => {
     const helper = chatHelper.value;
     const manager = chatBusinessManager.value;
+    if (pausePending()) return;
     // agent.isChatting 覆盖保存消息到流式收尾的全程，不依赖 manager 的生成状态复位时机。
     const steering = helper?.agent.isChatting.value;
     if (steering && !isSteerEnabled.value) return;
@@ -568,6 +570,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
     options?: { interrupt?: Interrupt; payload?: InterruptResume },
   ) => {
     try {
+      if (pausePending()) return;
       if (options?.payload && resumeUserQuestionWithInput) {
         userInput.value = [[]];
         cite.value = '';
@@ -592,6 +595,7 @@ export function useMessageSender(params: UseMessageSenderParams): UseMessageSend
   };
 
   const stopGeneration = async () => {
+    if (pausePending() || chatHelper.value?.agent?.awaitingGoal?.value) return;
     if (!chatBusinessManager.value) {
       console.error('[ChatBot] Cannot stop generation: chatBusinessManager not initialized');
       return;

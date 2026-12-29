@@ -731,6 +731,8 @@
   });
   const messageGroups = computed(() => {
     const groups = groupedMessages.value;
+    // 自动等待占位可能在未确认的 Steer 气泡之前，暂停时只保留真实消息。
+    if (props.goalView?.pause) return groups.filter(group => group.type !== MessageRole.Loading);
     const tail = groups.at(-1);
     // 暂停或删除时可能只剩目标原文和用户补充。只过滤自动占位，不用历史气泡恢复目标模式。
     if (
@@ -830,6 +832,7 @@
     emits('collapseChange', newVal, resizeAsideWidth.value);
   });
   const inputStatus = computed(() => {
+    if (props.goalView?.pause && props.messageStatus === MessageStatus.Disabled) return MessageStatus.Disabled;
     // StopLoading 优先级最高，确保停止接口调用期间 UI 立即响应
     if (props.messageStatus === MessageStatus.StopLoading) {
       return MessageStatus.StopLoading;

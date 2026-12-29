@@ -1083,6 +1083,47 @@ describe('ChatContainer', () => {
       expect(ci.props('messageStatus')).toBe(MessageStatus.Fetching);
     });
 
+    it('暂停目标时只移除 Steer 气泡前的等待占位，确认前保持输入禁用', async () => {
+      const messages = [createUserMessage('u1', '整理周报'), { ...createUserMessage('u2', '补充数据'), loading: true }];
+      const source = { type: MessageRole.User, messages: [{ id: 'u1' }] };
+      const steer = { type: MessageRole.User, messages: [{ id: 'u2', loading: true }] };
+      const loading = { type: MessageRole.Loading, messages: [{ id: LOADING_MESSAGE_ID }] };
+      mockMessageGroupsRef.value = [source, loading, steer];
+      const content = {
+        goal_id: 'g1',
+        goal_version: 1,
+        source_message_id: 'u1',
+        goal_content: '整理周报',
+        goal_status: 'running' as const,
+      };
+      wrapper = mount(ChatContainer, {
+        props: {
+          ...defaultProps,
+          messages,
+          messageStatus: MessageStatus.Streaming,
+          goalView: { current: { content } },
+        },
+      });
+      const list = wrapper.getComponent({ name: 'MessageContainer' });
+      const input = wrapper.getComponent({ name: 'ChatInput' });
+      expect(list.props('messageGroups')).toEqual([source, loading, steer]);
+      expect(input.props('messageStatus')).toBe(MessageStatus.Fetching);
+
+      await wrapper.setProps({ messageStatus: MessageStatus.Disabled, goalView: { current: { content }, pause: {} } });
+      expect(list.props('messageGroups')).toEqual([source, steer]);
+      expect(list.props('messageStatus')).toBe(MessageStatus.Disabled);
+      expect(input.props('messageStatus')).toBe(MessageStatus.Disabled);
+      expect(wrapper.get('.ai-goal-status').text()).toBe('正在确认暂停');
+
+      await wrapper.setProps({
+        messageStatus: MessageStatus.Complete,
+        goalView: { current: { content: { ...content, goal_status: 'paused' } }, pause: {} },
+      });
+      expect(list.props('messageGroups')).toEqual([source, steer]);
+      expect(input.props('messageStatus')).toBe(MessageStatus.Complete);
+      expect(wrapper.get('.ai-goal-status').text()).toBe('已暂停');
+    });
+
     it('无 Loading 占位时 messageStatus 应透传为 props.messageStatus', () => {
       const messages = [createUserMessage('1', 'Hello'), createAssistantMessage('2', 'Hi')];
       mockMessageGroupsRef.value = [{ messages: [{ id: 'other-id' }] }];

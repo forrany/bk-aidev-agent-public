@@ -46,7 +46,7 @@ export interface GoalModeProps {
 
 type Confirmation = 'delete' | 'switch';
 
-/** 从完整快照读取目标，组件只维护输入标签、编辑草稿和确认框。 */
+/** 操作和任务进度只读取权威目标，已提交的编辑仅临时覆盖展示正文。 */
 export function useGoalMode(
   props: GoalModeProps,
   options: { interrupted?: () => boolean; readOnly?: () => boolean } = {},
@@ -56,6 +56,7 @@ export function useGoalMode(
   );
   // 保留终态供消息列表判断是否显示等待占位，同时收起目标栏和输入标签。
   const latestGoalStatus = computed(() => latestGoal.value?.content.goal_status);
+  const pausing = computed(() => latestGoalStatus.value === 'running' && props.goalView?.pause);
   const card = computed(() => {
     if (latestGoalStatus.value !== 'cancelled' && latestGoalStatus.value !== 'completed') return latestGoal.value;
   });
@@ -70,6 +71,8 @@ export function useGoalMode(
   const intent = shallowRef<'create' | 'exit' | 'normal'>('normal');
   const editing = shallowRef(false);
   const editText = shallowRef('');
+  const submittedEdit = shallowRef<{ content: string }>();
+  const displayText = computed(() => submittedEdit.value?.content ?? card.value?.content.goal_content ?? '');
   const confirm = shallowRef<Confirmation>();
   const busy = shallowRef(false);
   const error = shallowRef('');
@@ -129,7 +132,7 @@ export function useGoalMode(
       const accepted = dispatchView ? await dispatchView(action) : await props.onGoalAction!(action as GoalAction);
       return !disposed && accepted !== false;
     } catch {
-      if (!disposed) error.value = t('目标操作失败，请重试');
+      if (!disposed && (action.kind !== 'edit' || submittedEdit.value)) error.value = t('目标操作失败，请重试');
       return false;
     } finally {
       busy.value = false;
@@ -144,14 +147,18 @@ export function useGoalMode(
   function beginEdit() {
     if (!canEdit.value || !card.value || editing.value) return;
     editing.value = true;
-    editText.value = card.value.content.goal_content;
+    editText.value = displayText.value;
     error.value = '';
   }
   async function saveEdit() {
     if (!editing.value || !canEdit.value || !card.value || !editText.value.trim()) return false;
-    const content = editText.value;
-    const accepted = await dispatch({ kind: 'edit', message: card.value, content });
-    if (accepted && editText.value === content) cancelEdit();
+    const previous = submittedEdit.value;
+    const edit = { content: editText.value };
+    submittedEdit.value = edit;
+    const accepted = await dispatch({ kind: 'edit', message: card.value, content: edit.content });
+    // 受理不等于换版。只回滚仍归本次提交所有的展示，避免覆盖先到的快照或前一次已受理的编辑。
+    if (!accepted && submittedEdit.value === edit) submittedEdit.value = previous;
+    if (accepted && editText.value === edit.content) cancelEdit();
     return accepted;
   }
 
@@ -201,10 +208,17 @@ export function useGoalMode(
     };
   });
 
-  // 更新进度时消息 ID 可能变化。只要目标和正文版本不变，就保留草稿和确认框。
+  // 进度修订、摘要与活动切换不会改变正文身份，不能提前清掉已提交的编辑。
   watch(
-    [() => card.value?.content.goal_id, () => card.value?.content.goal_version],
-    () => {
+    [
+      () => card.value?.content.goal_id,
+      () => card.value?.content.goal_version,
+      () => card.value?.content.source_message_id,
+      () => card.value?.content.goal_content,
+    ],
+    ([id, version], [previousId, previousVersion]) => {
+      submittedEdit.value = undefined;
+      if (id === previousId && version === previousVersion) return;
       closeConfirm();
       cancelEdit();
       if (intent.value === 'exit' || latestGoalStatus.value === 'completed') intent.value = 'normal';
@@ -214,7 +228,8 @@ export function useGoalMode(
   // 同一目标在确认期间可能已经结束执行。切换所依据的运行状态变化后，让用户用原稿重新确认。
   watch(
     () => card.value?.content.goal_status,
-    () => {
+    status => {
+      if (status === 'failed') submittedEdit.value = undefined;
       if (confirm.value === 'switch') closeConfirm();
     },
     { flush: 'sync' },
@@ -229,19 +244,23 @@ export function useGoalMode(
   );
   watch(enabled, value => {
     if (!value) {
+      submittedEdit.value = undefined;
       intent.value = 'normal';
       cancelEdit();
     }
   });
   onScopeDispose(() => {
     disposed = true;
+    submittedEdit.value = undefined;
     closeConfirm();
   });
 
   return proxyRefs({
     card,
+    displayText,
     activity,
     latestGoalStatus,
+    pausing,
     progress,
     composer,
     intent,

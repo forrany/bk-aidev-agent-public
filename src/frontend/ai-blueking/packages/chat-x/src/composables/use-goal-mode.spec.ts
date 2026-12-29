@@ -136,7 +136,15 @@ describe('目标展示与输入', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith({ kind: 'edit', message, content: '新目标' });
     expect(mode.card).toBe(message);
     expect(mode.card?.content.goal_content).toBe('周报1');
+    expect(mode.displayText).toBe('新目标');
     expect(mode.editing).toBe(false);
+    mode.beginEdit();
+    expect(mode.editText).toBe('新目标');
+    mode.editText = '未提交的新草稿';
+    mode.cancelEdit();
+    expect(mode.displayText).toBe('新目标');
+    await mode.composer?.pause?.();
+    expect(run).toHaveBeenLastCalledWith({ kind: 'pause', message });
   });
   it('回调拒绝或抛错保留编辑正文，再次确认只通知一次', async () => {
     const { mode, run } = setup();
@@ -144,13 +152,37 @@ describe('目标展示与输入', () => {
     mode.editText = '完整正文';
     run.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('异常'));
     expect(await mode.saveEdit()).toBe(false);
+    expect(mode.displayText).toBe('周报1');
     expect(await mode.saveEdit()).toBe(false);
+    expect(mode.displayText).toBe('周报1');
     expect(mode.editing).toBe(true);
     expect(mode.editText).toBe('完整正文');
     expect(mode.error).toBeTruthy();
     expect(await mode.saveEdit()).toBe(true);
     expect(mode.error).toBe('');
     expect(run).toHaveBeenCalledTimes(3);
+  });
+  it.each(['completed', 'cancelled', 'failed'] as const)('目标 %s 后不再保留提交的临时正文', async goal_status => {
+    const { props, mode } = setup();
+    mode.beginEdit();
+    mode.editText = '临时目标';
+    await mode.saveEdit();
+    const ended = card(1, 2);
+    ended.content.goal_status = goal_status;
+    props.messages = [ended];
+    expect(mode.displayText).not.toBe('临时目标');
+    props.messages = [card()];
+    expect(mode.displayText).toBe('周报1');
+  });
+  it('更换目标时即使正文、版本和来源相同，也不保留提交的临时正文', async () => {
+    const { props, mode } = setup();
+    mode.beginEdit();
+    mode.editText = '临时目标';
+    await mode.saveEdit();
+    const other = card();
+    other.content.goal_id = 'other';
+    props.messages = [other];
+    expect(mode.displayText).toBe('周报1');
   });
   it('同卡进度更新不影响正在编辑的草稿，换卡关闭编辑避免误修改', async () => {
     const { props, mode, run } = setup();

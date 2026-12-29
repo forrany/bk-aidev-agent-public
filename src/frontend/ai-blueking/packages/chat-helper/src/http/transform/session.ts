@@ -32,6 +32,9 @@ import type { ISession, ISessionApi, ISessionFeedback, ISessionFeedbackApi } fro
  * @returns 前端使用的 session 数据
  */
 export const transferSessionApi2Session = (data: ISessionApi): ISession => {
+  const rawGoal = data.session_property?.goal_info;
+  // 只有显式 null 表示清空，格式不完整的摘要与未提供摘要一样不能删除当前目标。
+  const goalInfo = fromGoalInfo(rawGoal);
   return {
     sessionCode: data.session_code,
     sessionContentCount: data.session_content_count,
@@ -54,9 +57,7 @@ export const transferSessionApi2Session = (data: ISessionApi): ISession => {
         }
       : undefined,
     sessionProperty: {
-      ...(data.session_property && 'goal_info' in data.session_property
-        ? { goalInfo: fromGoalInfo(data.session_property.goal_info) }
-        : {}),
+      ...(goalInfo || rawGoal === null ? { goalInfo } : {}),
       isAutoClear: data.session_property?.is_auto_clear,
       isAutoCalcPrompt: data.session_property?.is_auto_clac_prompt,
       labels: data.session_property?.labels,

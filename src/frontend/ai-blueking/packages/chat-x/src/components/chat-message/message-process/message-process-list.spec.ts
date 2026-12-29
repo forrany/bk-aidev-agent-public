@@ -129,6 +129,32 @@ describe('MessageProcessList', () => {
     wrapper.unmount();
   });
 
+  it.each([
+    ['paused', MessageStatus.Stop, '已停止'],
+    ['paused', MessageStatus.Complete, '已暂停'],
+    ['paused', MessageStatus.Error, '失败'],
+    ['failed', MessageStatus.Stop, '失败'],
+  ] as const)('目标为 %s、回复为 %s 时，过程栏显示「%s」', (goalStatus, replyStatus, label) => {
+    const goal: ActivityMessage = {
+      ...createMessage('goal', '', MessageStatus.Complete),
+      role: MessageRole.Activity,
+      activityType: MessageContentType.Goal,
+      content: {
+        goal_id: 'g1',
+        goal_version: 1,
+        revision: 2,
+        source_message_id: 'u1',
+        goal_content: '整理周报',
+        goal_status: goalStatus,
+        tasks: [],
+      },
+    };
+    const wrapper = mountList([createMessage('reply', '已汇总数据', replyStatus), goal]);
+    expect(wrapper.get('.ai-message-process-header-text').text()).toBe(label);
+    expect(wrapper.findAll('.msg').map(node => node.text())).toEqual(['已汇总数据']);
+    wrapper.unmount();
+  });
+
   it('关闭顶层折叠应展示全部消息并隐藏状态栏和耗时，重新开启后恢复', async () => {
     const wrapper = mountList(
       [

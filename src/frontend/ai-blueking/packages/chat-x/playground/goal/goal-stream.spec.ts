@@ -48,7 +48,9 @@ describe('目标对话示例', () => {
       expect(status()).toBe('处理中');
       await wrapper.get('[aria-label="暂停目标"]').trigger('click');
       await flushPromises();
-      expect(status()).toContain('已暂停');
+      expect(status()).toContain('已停止');
+      expect(wrapper.get('.ai-goal-bar').text()).toContain('已暂停');
+      expect(wrapper.text()).not.toContain('正在调用');
       await wrapper.get('.resume').trigger('click');
       await vi.advanceTimersByTimeAsync(12000);
       expect(status()).toContain('待确认');

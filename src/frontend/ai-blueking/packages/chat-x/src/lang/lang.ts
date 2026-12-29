@@ -37,10 +37,13 @@ export const lang = {
   保存: 'Save',
   待确认: 'Awaiting confirmation',
   已暂停: 'Paused',
+  正在确认暂停: 'Confirming pause',
+  '暂停尚未确认，请刷新会话': 'Pause not confirmed. Refresh the conversation.',
   暂停目标: 'Pause goal',
   已跳过: 'Skipped',
   任务步骤: 'Tasks',
   '第 {current} / {total} 步': 'Step {current} of {total}',
+  '已完成 {total} / {total}': 'Completed {total} of {total}',
   '请描述你希望达成的目标，定义可以衡量的结果，以获得最佳效果':
     'Describe your goal and define a measurable outcome for best results',
   使用快捷指令时不可切换模型: 'The model cannot be changed while using a shortcut',

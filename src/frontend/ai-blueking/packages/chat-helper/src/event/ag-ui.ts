@@ -29,6 +29,7 @@ import {
   type IKnowledgeRag,
   type IMessage,
   type IMessageModule,
+  type IMessageProperty,
   type IReferenceDocument,
   ActivityType,
   MessageRole,
@@ -89,6 +90,7 @@ import {
 } from '../http/transform'
 import { stampTraceIdIfEmpty } from '../message/trace-id';
 import { advancesGoal, isGoalMessage, isGoalSnapshot } from '../message/goal';
+import { readGoalModeMarker } from '../message/goal-property';
 import { getActiveStreamTicket, lookupTranscriptController } from '../message/transcript-internal';
 
 import type { ISSEProtocol } from '../http/fetch';
@@ -993,8 +995,8 @@ export class AGUIProtocol implements ISSEProtocol {
 
 /** 只消费用户回显中的显式标记，不从目标卡片推断用户消息属性。 */
 function applyGoalMarker(row: IMessage, event: ITextMessageStartEvent | ITextMessageChunkEvent | ITextMessageContentEvent | ITextMessageEndEvent): void {
-  const raw = event.rawEvent as { data?: { message?: { property?: { goal_mode?: unknown } } } } | undefined;
-  const marker = raw?.data?.message?.property?.goal_mode;
+  const raw = event.rawEvent as { data?: { message?: { property?: IMessageProperty } } } | undefined;
+  const marker = readGoalModeMarker(raw?.data?.message?.property);
   if (row.role === MessageRole.User && typeof marker === 'boolean') {
     row.property = { ...row.property, goal_mode: marker };
   }

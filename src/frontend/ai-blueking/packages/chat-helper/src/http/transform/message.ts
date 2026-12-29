@@ -24,7 +24,8 @@
  * IN THE SOFTWARE.
  */
 
-import { ActivityType, MessageRole, MessageType, resolveMessageCreatedAt } from '../../message/type';
+import { liftGoalModeFromExtra, nestGoalModeInExtra } from '../../message/goal-property';
+import { ActivityType, MessageRole, MessageStatus, MessageType, resolveMessageCreatedAt } from '../../message/type';
 
 import type {
   IActivityMessage,
@@ -56,6 +57,7 @@ import type {
   IMessage,
   IMessageApi,
   IMessageArtifact,
+  IMessageProperty,
   IPauseMessage,
   IPauseMessageApi,
   IPlaceholderMessage,
@@ -84,6 +86,26 @@ import type {
   IUserMessageApi,
 } from '../../message/type';
 
+const activityTypes = new Set<string>(Object.values(ActivityType));
+
+function builtinField(property: IMessageProperty | undefined, key: string): unknown {
+  const builtin = property?.builtin_property;
+  if (!builtin || typeof builtin !== 'object' || Array.isArray(builtin)) return;
+  return (builtin as Record<string, unknown>)[key];
+}
+
+function resolveApiMessageId(data: { message_id?: string; property?: IMessageProperty }): string | undefined {
+  if (typeof data.message_id === 'string' && data.message_id.trim()) return data.message_id;
+  const id = builtinField(data.property, 'message_id');
+  if (typeof id === 'string' && id.trim()) return id;
+}
+
+function resolveActivityType(data: IActivityMessageApi): ActivityType | undefined {
+  if (typeof data.activity_type === 'string' && activityTypes.has(data.activity_type)) return data.activity_type;
+  const type = builtinField(data.property, 'type');
+  if (typeof type === 'string' && activityTypes.has(type)) return type as ActivityType;
+}
+
 /**
  * 将 API 返回的消息数据转换为前端使用的消息数据
  * @param data API 返回的消息数据
@@ -94,7 +116,10 @@ export const transferMessageApi2Message = (data: IMessageApi): IMessage => {
   const baseMessage = {
     ...(createdAt ? { createdAt } : {}),
     id: data.id,
-    messageId: data.message_id,
+    messageId: resolveApiMessageId({
+      message_id: data.message_id,
+      property: 'property' in data ? (data as { property?: IMessageProperty }).property : undefined,
+    }),
     name: data.name,
     role: data.role,
     sessionCode: data.session_code,
@@ -105,6 +130,7 @@ export const transferMessageApi2Message = (data: IMessageApi): IMessage => {
   switch (data.role) {
     case MessageRole.Activity: {
       const activityData = data as IActivityMessageApi;
+      const activityType = resolveActivityType(activityData);
       const transferReferenceDocumentApi2ReferenceDocument = (doc: IReferenceDocumentApi): IReferenceDocument =>
         doc.map(item => ({
           name: item.name,
@@ -113,7 +139,7 @@ export const transferMessageApi2Message = (data: IMessageApi): IMessage => {
         }));
 
       let content: IActivityMessage['content'];
-      switch (activityData.activity_type) {
+      switch (activityType) {
         case ActivityType.ReferenceDocument:
           content = transferReferenceDocumentApi2ReferenceDocument(activityData.content as IReferenceDocumentApi);
           break;
@@ -136,10 +162,11 @@ export const transferMessageApi2Message = (data: IMessageApi): IMessage => {
 
       const result: IActivityMessage = {
         ...baseMessage,
-        activityType: activityData.activity_type,
+        activityType: activityType ?? activityData.activity_type,
         content,
         property: activityData.property,
         role: activityData.role,
+        ...(String(activityData.status) === 'success' ? { status: MessageStatus.Complete } : {}),
       };
       return result;
     }
@@ -376,7 +403,7 @@ export const transferMessageApi2Message = (data: IMessageApi): IMessage => {
               return item;
             })
           : userContent,
-        property: userData.property,
+        property: liftGoalModeFromExtra(userData.property),
         role: userData.role,
       };
       return result;
@@ -684,7 +711,7 @@ export const transferMessage2MessageApi = (data: IMessage): IMessageApi => {
               return item;
             })
           : userContent,
-        property: userData.property,
+        property: nestGoalModeInExtra(userData.property),
         role: userData.role,
       };
       return result;

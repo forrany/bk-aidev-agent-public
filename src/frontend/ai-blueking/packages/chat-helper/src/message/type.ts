@@ -464,6 +464,8 @@ export interface IMessageProperty {
   extra?: {
     /** 其他扩展字段 */
     [key: string]: unknown;
+    /** session_content 入参和回包的目标来源标记，boolean；不要写在 property 顶层 */
+    goal_mode?: boolean;
     /** 引用内容，可以是字符串或结构化对象 */
     cite?:
       | string

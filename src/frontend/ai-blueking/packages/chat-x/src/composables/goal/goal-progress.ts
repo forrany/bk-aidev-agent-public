@@ -27,7 +27,7 @@ import type { GoalContent } from '../../ag-ui/types';
 
 export type GoalProgressState = ReturnType<typeof selectGoalProgress>;
 
-/** 串行执行下未开始的 pending 不能算当前步。版本重规划后按最新数组的位置重新计数。 */
+/** 进行中或暂停的目标优先展示首个 running，其次是最后一个 paused；仅在任务非空且全部 pending 时默认展示第 1 步。 */
 export function selectGoalProgress(content: GoalContent, hasOpenInterrupt = false) {
   const { goal_status, tasks } = content;
   const visible = goal_status === 'running' || goal_status === 'paused';
@@ -39,11 +39,15 @@ export function selectGoalProgress(content: GoalContent, hasOpenInterrupt = fals
         break;
       }
     }
+    if (index < 0 && tasks.length > 0 && tasks.every(task => task.status === 'pending')) index = 0;
   }
   return {
     total: tasks.length,
     current: index < 0 ? null : index + 1,
     currentTaskId: tasks[index]?.task_id ?? null,
+    // 任务可能先于目标完成，此时只展示完成数，不指定当前步。
+    showCompletedCount:
+      goal_status === 'running' && tasks.length > 0 && tasks.every(task => task.status === 'completed'),
     waiting: goal_status === 'paused' && hasOpenInterrupt,
   };
 }

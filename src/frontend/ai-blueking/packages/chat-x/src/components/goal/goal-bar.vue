@@ -2,10 +2,10 @@
   <div class="ai-goal-region">
     <template v-if="mode.card">
       <GoalProgress
-        v-if="mode.activity && mode.progress?.current"
+        v-if="mode.activity && (mode.progress?.current || mode.progress?.showCompletedCount)"
         :key="mode.activity.messageId"
         :progress="mode.progress"
-        :running="mode.card.content.goal_status === 'running'"
+        :running="!mode.pausing && mode.card.content.goal_status === 'running'"
         :tasks="mode.activity.content.tasks"
         :tippy-options="tippyOptions"
       />
@@ -44,12 +44,12 @@
             v-tippy="{
               ...tippyOptions,
               theme: 'ai-chat-box',
-              content: mode.card.content.goal_content,
+              content: mode.displayText,
               allowHTML: false,
             }"
             class="ai-goal-text"
             tabindex="0"
-            >{{ mode.card.content.goal_content }}</span
+            >{{ mode.displayText }}</span
           >
           <span
             v-if="badge"
@@ -105,12 +105,15 @@
 
   const props = defineProps<{ mode: GoalMode; tippyOptions?: AITippyProps }>();
   const heading = computed(() =>
-    props.mode.card?.content.goal_status === 'running' || props.mode.progress?.waiting ? t('进行中的目标') : t('目标'),
+    !props.mode.pausing && (props.mode.card?.content.goal_status === 'running' || props.mode.progress?.waiting)
+      ? t('进行中的目标')
+      : t('目标'),
   );
   const badge = computed(() => {
     const mode = props.mode;
     const content = mode.card?.content;
     if (!content) return;
+    if (mode.pausing) return mode.pausing.unconfirmed ? t('暂停尚未确认，请刷新会话') : t('正在确认暂停');
     if (mode.progress?.waiting) return t('待确认');
     if (content.goal_status !== 'running') return goalStatusLabel(content.goal_status);
     return;

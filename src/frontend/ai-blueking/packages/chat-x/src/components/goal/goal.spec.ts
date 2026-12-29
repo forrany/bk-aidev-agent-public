@@ -43,7 +43,7 @@ import {
 import MessageRender from '../chat-message/message-render/message-render.vue';
 import GoalProgress from './goal-progress.vue';
 
-import type { GoalActivityMessage, Message, UserMessage } from '../../ag-ui/types';
+import type { GoalActivityMessage, GoalStatus, GoalTask, Message, UserMessage } from '../../ag-ui/types';
 import type { OnGoalAction, Shortcut } from '../../types';
 
 enableAutoUnmount(afterEach);
@@ -461,7 +461,9 @@ describe('ChatContainer 目标模式', () => {
     const text = wrapper.get<HTMLTextAreaElement>('.ai-goal-editor textarea');
     expect(text.element.value).toBe('整理周报');
     await text.setValue('临时修改');
+    expect(wrapper.get('.ai-goal-text').text()).toBe('整理周报');
     await wrapper.get('.ai-goal-editor-cancel').trigger('click');
+    expect(wrapper.get('.ai-goal-text').text()).toBe('整理周报');
     expect(wrapper.find('.ai-goal-editor').exists()).toBe(false);
     expect(wrapper.getComponent(ChatInput).props('modelValue')).toBe('新草稿');
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
@@ -474,6 +476,53 @@ describe('ChatContainer 目标模式', () => {
     expect(wrapper.text()).not.toContain('正在规划下一步');
     expect(wrapper.find('.ai-goal-progress').exists()).toBe(false);
     expect(wrapper.get('.ai-goal-text').text()).toBe('整理周报');
+  });
+  it('paused 且全部 pending 时仍显示步骤条，当前步回退到第一条 pending', () => {
+    const card = makeCard(true);
+    card.content.tasks = card.content.tasks.map(task => ({ ...task, status: 'pending' }));
+    const { wrapper } = setup(true, { messages: [user, card], messageStatus: MessageStatus.Complete });
+    expect(wrapper.get('.ai-goal-bar').text()).toContain('已暂停');
+    expect(wrapper.get('.ai-goal-progress').text()).toContain('第 1 / 4 步');
+  });
+  it('同一目标消息连续替换快照，任务全完成后仍可查看列表，直到目标完成才收起', async () => {
+    const root = document.createElement('section');
+    const card = makeCard();
+    const snapshot = (
+      revision: number,
+      tasks: GoalTask[],
+      goal_status: GoalStatus = 'running',
+    ): GoalActivityMessage => ({
+      ...card,
+      content: { ...card.content, revision, tasks, goal_status },
+    });
+    const pending = card.content.tasks.slice(0, 2).map(task => ({ ...task, status: 'pending' as const }));
+    const completed = pending.map(task => ({ ...task, status: 'completed' as const }));
+    const { wrapper } = setup(true, {
+      messages: [user, snapshot(1, [])],
+      commonTippyOptions: { appendTo: root },
+    });
+    expect(wrapper.get('.ai-goal-bar').text()).toContain('进行中的目标');
+    expect(wrapper.find('.ai-goal-progress').exists()).toBe(false);
+
+    await wrapper.setProps({ messages: [user, snapshot(2, pending)] });
+    expect(wrapper.get('.ai-goal-progress').text()).toBe('第 1 / 2 步');
+    expect(wrapper.find('.ai-goal-progress-spinner').exists()).toBe(true);
+
+    await wrapper.setProps({ messages: [user, snapshot(3, completed)] });
+    const button = wrapper.get<HTMLButtonElement>('.ai-goal-progress');
+    expect(button.text()).toBe('已完成 2 / 2');
+    expect(button.find('.ai-goal-progress-spinner').exists()).toBe(false);
+    expect(wrapper.get('.ai-goal-bar').text()).toContain('进行中的目标');
+    button.element.focus();
+    await nextTick();
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(root.querySelectorAll('.ai-goal-task[data-state="completed"] .ai-goal-indicator')).toHaveLength(2);
+    expect(root.querySelector('[aria-current]')).toBeNull();
+
+    await wrapper.setProps({ messages: [user, snapshot(4, completed, 'completed')] });
+    expect(wrapper.find('.ai-goal-progress').exists()).toBe(false);
+    expect(wrapper.find('.ai-goal-bar').exists()).toBe(false);
+    expect(root.querySelector('.ai-goal-tasks')).toBeNull();
   });
   it('确认删除只通知一次，直到外部替换消息才收起目标栏', async () => {
     const { wrapper, onGoalAction } = setup();
@@ -790,13 +839,18 @@ describe('ChatContainer 目标模式', () => {
 
 describe('引导回显与中断边界', () => {
   it('编辑回调只带原消息和完整正文，待处理和正式气泡分别读取各自的标记', async () => {
-    const { wrapper, onGoalAction } = setup();
+    const root = document.createElement('section');
+    const { wrapper, onGoalAction } = setup(true, { commonTippyOptions: { appendTo: root } });
     const response = Promise.withResolvers<boolean>();
     onGoalAction.mockReturnValueOnce(response.promise);
     const content = '导出 PDF';
     await wrapper.get('.ai-goal-edit').trigger('click');
     await wrapper.get('.ai-goal-editor textarea').setValue(content);
     await wrapper.get('.ai-goal-editor .ai-goal-primary').trigger('click');
+    const text = wrapper.get('.ai-goal-text');
+    expect(text.text()).toBe(content);
+    await text.trigger('mouseenter');
+    expect(root.querySelector('.tippy-content')?.textContent).toBe(content);
     expect(onGoalAction).toHaveBeenCalledExactlyOnceWith({
       kind: 'edit',
       message: wrapper.props('messages')[1],
@@ -813,14 +867,20 @@ describe('引导回显与中断边界', () => {
     expect(rows[1].find('.ai-user-message-loading').exists()).toBe(true);
     response.resolve(true);
     await flushPromises();
-    expect(wrapper.get('.ai-goal-text').text()).toBe('整理周报');
+    expect(text.text()).toBe(content);
     await wrapper.setProps({ messages: [user, makeCard(), { ...user, id: 'u2', messageId: 'u2', content }] });
+    expect(text.text()).toBe(content);
     expect(wrapper.findAll('.ai-user-message-loading')).toHaveLength(2);
     expect(wrapper.get('.ai-message-container').text()).toMatch(/导出 PDF.*请求中/);
     await wrapper.setProps({ pendingSteers: pendingSteers.slice(0, 1) });
     expect(wrapper.findAll('.ai-user-message-loading')).toHaveLength(1);
     expect(wrapper.findAll('.ai-user-message').at(-1)?.find('.ai-goal-badge').exists()).toBe(false);
     expect(wrapper.findAll('.ai-user-message .ai-goal-badge')).toHaveLength(2);
+    const updated = makeCard();
+    updated.content = { ...updated.content, revision: 3, goal_content: '服务端修订正文' };
+    await wrapper.setProps({ messages: [user, updated] });
+    expect(text.text()).toBe('服务端修订正文');
+    expect(root.querySelector('.tippy-content')?.textContent).toBe('服务端修订正文');
   });
   it('失败的目标编辑保留标记并显示重试，遵守输入框的禁用状态', async () => {
     const retry = vi.fn();

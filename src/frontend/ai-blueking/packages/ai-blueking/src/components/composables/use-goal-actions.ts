@@ -179,7 +179,7 @@ export function useGoalActions(options: GoalOptions): {
       ready.value &&
       supportsGoal(helper.agent.info.value);
     return async (action: Intent): Promise<boolean> => {
-      if (!current() || !matchesTarget(action, target.value)) return false;
+      if (!current() || runtime.value?.pausePending?.value || !matchesTarget(action, target.value)) return false;
       if (action.kind !== 'pause' && action.kind !== 'delete' && hasPendingHitlInterrupt(manager.messages.value))
         return false;
       const operation = handler
@@ -194,6 +194,11 @@ export function useGoalActions(options: GoalOptions): {
             options.isSteerEnabled.value,
             current,
           );
+          if (
+            action.kind === 'pause' &&
+            (!runtime.value?.pause.value || runtime.value.goalInfo.value?.goalStatus !== 'paused')
+          )
+            return false;
           if (current() && (action.kind === 'pause' || action.kind === 'delete')) options.emit('stop');
           return current();
         }
@@ -213,6 +218,7 @@ export function useGoalActions(options: GoalOptions): {
       ? undefined
       : {
           current: target.value ?? null,
+          pause: runtime.value.pause?.value ? { unconfirmed: runtime.value.pause.value.unconfirmed } : undefined,
           runId: runtime.value.goalInfo.value?.runId,
           onAction: onGoalAction.value,
         },

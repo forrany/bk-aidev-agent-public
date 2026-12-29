@@ -24,7 +24,7 @@
  * IN THE SOFTWARE.
  */
 
-import { ref, toRaw } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 
 import {
   AGUIProtocol,
@@ -49,7 +49,7 @@ import { GoalStatus } from '../event/type';
 import { validRunId } from '../goal/snapshot';
 import { useGoal } from '../goal/use-goal';
 import type { GoalBinding, GoalControlAction, GoalStart, GoalSteer } from '../goal/type';
-import { isLocalSteer, MessageRole, MessageStatus, UserOperation } from '../message';
+import { isLocalSteer, MessageRole, MessageStatus, UserOperation, withoutGoalMarker } from '../message';
 import { type SteerDelivery, steerInputId } from '../message/steer-transcript';
 import {
   lookupTranscriptController,
@@ -215,14 +215,6 @@ const toNonEmptyString = (value: unknown): string | undefined => {
 const rawEventData = (event: IEvent): Record<string, unknown> | undefined =>
   isPlainRecord(event.rawEvent) && isPlainRecord(event.rawEvent.data) ? event.rawEvent.data : undefined;
 
-/** goal_mode 是保存用户消息的标识，不是 chat_steer 的附加指令。 */
-function withoutGoalMarker(property?: IMessageProperty): IMessageProperty | undefined {
-  if (!property || !('goal_mode' in property)) return property;
-  const rest = { ...property };
-  delete rest.goal_mode;
-  return Object.keys(rest).length ? rest : undefined;
-}
-
 const belongsToRun = (event: IEvent, sessionCode: string, runId?: string): boolean => {
   if (event.type === EventType.MessagesSnapshot) {
     return !event.messages?.some(row => row.session_code && row.session_code !== sessionCode);
@@ -346,6 +338,10 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
   const canSteer = () => isSessionSteerEnabled(info.value);
   const isInfoLoading = ref(false);
   const isChatting = ref(false);
+  const goalStartTurn = ref(false);
+  const awaitingGoal = computed(
+    () => goalStartTurn.value && isChatting.value && goal.goalInfo.value?.goalStatus !== GoalStatus.Running,
+  );
   const models = ref<ILlmItem[]>([]);
   const isModelsLoading = ref(false);
   const pendingSteers = ref<ISteerItem[]>([]);
@@ -384,6 +380,8 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     listeners.forEach(listener => listener());
   };
   const advanceTurn = (isSteerFallback = false, preserveFailedFallback = false) => {
+    goalStartTurn.value = false;
+    goal.resetPause();
     transcript()?.steers.endTurn(activeTurnId);
     activeRunId = undefined;
     if (!isSteerFallback) {
@@ -595,7 +593,9 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     model?: string,
     reasoningEffort?: ReasoningEffort | null,
   ) => {
+    if (goal.pausePending.value) return;
     return mediator.http?.message.userOperation(sessionCode, operation, payload, config).then(() => {
+      if (goal.pausePending.value) return;
       if (operation !== UserOperation.ApprovalCancel) {
         streamRequest({ sessionCode, config, model, reasoningEffort });
       } else {
@@ -726,16 +726,21 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     sessionCode: string,
     streamId: number,
   ): Promise<'reconnected' | 'finished' | 'failed'> => {
-    const isOwnerStream = () => streamId === activeStreamId && !manualAbort;
+    const turn = activeTurnId;
+    const isOwnerStream = () => streamId === activeStreamId && activeTurnId === turn && !manualAbort;
 
     if (!isOwnerStream() || !isSameActiveSession(sessionCode)) {
       return 'failed';
     }
 
-    try {
-      await mediator.session?.getSession(sessionCode);
-    } catch {
-      // 状态刷新失败时沿用本地 session.status
+    if (goal.pause.value) {
+      if (!(await goal.checkPause(sessionCode, reconnectAttempt < MAX_RECONNECT_ATTEMPTS))) return 'finished';
+    } else {
+      try {
+        await mediator.session?.getSession(sessionCode);
+      } catch {
+        // 普通重连沿用本地 session.status
+      }
     }
 
     if (!isOwnerStream() || !isSameActiveSession(sessionCode)) {
@@ -755,6 +760,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     isChatting.value = true;
     const delayMs = getReconnectDelayMs(reconnectAttempt);
     const waited = await waitForReconnectDelay(delayMs);
+    if (goal.pause.value && !goal.pausePending.value) return 'finished';
     if (!waited || !isOwnerStream() || !isSameActiveSession(sessionCode)) {
       return 'failed';
     }
@@ -806,6 +812,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     streamMode = 'start',
     turnId: inheritedTurnId,
   }: IInternalStreamRequestOptions): Promise<void> => {
+    if (goal.pausePending.value && !(isReconnect && streamMode === 'attach')) throw new Error('暂停尚未确认');
     let resolvedTurnId = activeTurnId;
     if (!isReconnect) {
       if (inheritedTurnId !== undefined) {
@@ -873,7 +880,8 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     chatAbortController = new AbortController();
     previousController?.abort?.();
 
-    const isActiveStream = () => streamId === activeStreamId;
+    const isActiveStream = () =>
+      streamId === activeStreamId && openStreamId === streamId && resolvedTurnId === activeTurnId;
     const closeOpenStream = (reason: StreamSettleReason = 'finished') => {
       if (openStreamId === streamId) {
         openStreamId = null;
@@ -921,8 +929,12 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       const current = goal.goalInfo.value;
       const waitingForNewVersion = goalStart?.previous && current?.goalId === goalStart.previous.goalId &&
         current.goalVersion === goalStart.previous.goalVersion;
-      if (!detailChecked && (current?.goalStatus === GoalStatus.Running || waitingForNewVersion ||
-        (goalStart && !current))) refreshGoal(sessionCode);
+      if (
+        !goal.pause.value &&
+        !detailChecked &&
+        (current?.goalStatus === GoalStatus.Running || waitingForNewVersion || (goalStart && !current))
+      )
+        refreshGoal(sessionCode);
       clearPendingSteers();
       isChatting.value = false;
       usedProtocol.onDone?.call(usedProtocol);
@@ -944,6 +956,14 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       usedProtocol.onError?.call(usedProtocol, error);
     };
 
+    // 暂停仍接收旧流上的快照、回显和审批。断流只核对当前目标，不能由会话 running 猜测应重启。
+    const finishPause = (canReconnect: boolean) => {
+      if (!goal.pause.value || (canReconnect && goal.pausePending.value)) return false;
+      if (goal.pausePending.value) void goal.checkPause(sessionCode);
+      finishSuccessfully(true);
+      return true;
+    };
+
     // 事件代理
     const onDone = () => {
       if (!isActiveStream()) {
@@ -953,6 +973,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       if (manualAbort) {
         return;
       }
+      if (finishPause(!runFinished)) return;
       if (runFinished) {
         finishSuccessfully();
         return;
@@ -987,6 +1008,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
         return;
       }
 
+      if (finishPause(!runFinished && isRecoverableStreamError(error))) return;
       // attach 时后端无可接管流：视为本轮已结束，勿静默重连空转
       if (streamMode === 'attach' && isStreamAttachUnavailableError(error)) {
         const settleAttachUnavailable = (): void => {
@@ -1048,8 +1070,10 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       const typedEvent = event as IEvent;
       if (mediator.session?.current && !isSameActiveSession(sessionCode)) return;
       if (streamTicket && !streamTicket.isLive()) return;
-      const nextRunId = typedEvent?.type === EventType.RunStarted && (!typedEvent.resume_replay || !activeRunId)
-        ? toNonEmptyString(typedEvent.runId) : activeRunId;
+      const nextRunId =
+        typedEvent?.type === EventType.RunStarted && (!typedEvent.resume_replay || !activeRunId)
+          ? toNonEmptyString(typedEvent.runId)
+          : (activeRunId ?? goal.pause.value?.runId);
       if (typedEvent && !belongsToRun(typedEvent, sessionCode, nextRunId)) return;
       activeRunId = nextRunId;
       if (
@@ -1155,6 +1179,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     delivery?: SteerDelivery,
     goalStart?: GoalStart,
   ): Promise<void> => {
+    if (goal.pausePending.value) throw new Error('暂停尚未确认');
     if (goalStart) {
       if (goalStart.previous && hasOpenStreamForSession(sessionCode)) {
         const before = activeTurnId;
@@ -1165,6 +1190,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     } else if (!goal.enabled.value) property = withoutGoalMarker(property);
     const initialSessionCode = mediator.session?.current?.value?.sessionCode;
     const turnId = advanceTurn(isSteerFallback);
+    goalStartTurn.value = goalStart?.mode === 'enable';
     if (delivery) transcript()?.steers.resume(delivery, turnId);
     if (!isSteerFallback) {
       cancelSteerFallbacks();
@@ -1254,6 +1280,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
    * @param model - 模型标识（可选）
    */
   const resumeStreamingChat = (sessionCode: string, url?: string, config?: IRequestConfig, model?: string) => {
+    if (goal.pausePending.value) return;
     const target = goal.enabled.value && goal.goalInfo.value;
     if (target ? target.goalStatus === GoalStatus.Running : mediator.session?.current.value?.status === SessionStatus.Running) {
       const lastMessageId = lastDelivered()?.id;
@@ -1275,6 +1302,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
    * @returns 是否可以继续聊天
    */
   const pollResumeSession = (sessionCode: string, model?: string, reasoningEffort?: ReasoningEffort | null) => {
+    if (goal.pausePending.value) return;
     const lastMessage = lastDelivered() as IInterruptMessage;
     const pendingApprovalInterrupt =
       lastMessage?.content?.outcome?.type === RunFinishedOutcomeType.Interrupt
@@ -1294,6 +1322,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       resumeAbortController = new AbortController();
       // 轮询接口，判断是否可以继续聊天
       mediator.http?.session.isResumeSession(sessionCode, { controller: resumeAbortController }).then(res => {
+        if (goal.pausePending.value || !isSameActiveSession(sessionCode)) return;
         if (res) {
           // 可以继续聊天，重新发起聊天（携带 execute_kwargs.resume 通知后端恢复中断）
           streamRequest({
@@ -1534,6 +1563,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
    * @param sessionCode - 会话代码
    */
   const stopChat = async (sessionCode: string): Promise<unknown> => {
+    if (goal.pausePending.value || awaitingGoal.value) return;
     if (cancelPendingChatStart(sessionCode)) {
       return undefined;
     }
@@ -1568,8 +1598,9 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
       (!isChatting.value || !activeRunId || target.runId === activeRunId);
     if (!ownsRun()) throw new Error('会话或执行已切换');
     await goal.control(code, action, target);
+    if (action === 'pause_goal') return;
     if (!ownsRun()) throw new Error('会话或执行已切换');
-    // Keep receiving the old run until its command was actually applied. Never call ordinary stop as well.
+    // 删除成功后才结束当前执行。暂停仍须接收同轮后续中断及回显。
     if (isChatting.value) {
       abortChat();
       usedProtocol.onDone?.call(usedProtocol);
@@ -1597,6 +1628,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     model?: string,
     reasoningEffort?: ReasoningEffort | null,
   ) => {
+    if (goal.pausePending.value) throw new Error('暂停尚未确认');
     const messages = mediator.message?.list.value || [];
 
     // 1. 找到目标用户消息
@@ -1760,6 +1792,31 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     }
   };
 
+  // 只在本轮已确认停止时取消 409 降级，不丢弃等候服务端回显的用户消息。
+  watch(
+    goal.pausePending,
+    (waiting, wasWaiting) => {
+      const pause = goal.pause.value;
+      const current = goal.goalInfo.value;
+      if (
+        !wasWaiting ||
+        waiting ||
+        !pause ||
+        (activeRunId && activeRunId !== pause.runId) ||
+        (current &&
+          (current.goalId !== pause.goalId ||
+            current.goalVersion !== pause.goalVersion ||
+            current.runId !== pause.runId))
+      )
+        return;
+      steerGeneration++;
+      cancelSteerFallbacks();
+      isChatting.value = false;
+      clearReconnectTimer(false);
+    },
+    { flush: 'sync' },
+  );
+
   const rejectFallbackTasks = (tasks: ISteerFallbackTask[], error: unknown) => {
     for (const task of tasks) {
       removePendingSteer(task.item.messageId);
@@ -1835,7 +1892,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
         }
 
         // 排队期间才确认当前智能体不支持改道时，也不能降级为新一轮对话。
-        if (!canSteer() || (head.goal && !head.pausedEdit)) {
+        if (goal.pause.value || !canSteer() || (head.goal && !head.pausedEdit)) {
           rejectFallbackTasks([head, ...siblingTasks], new Error(STEER_BLOCKED_MESSAGE));
           continue;
         }
@@ -2059,7 +2116,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
 
       // 等待 RUN_STARTED 时 agent/info/ 可能才返回，发出请求前再次确认。
       if (delivery && !transcript()?.steers.active(delivery)) return item;
-      if (!canSteer() || (delivery && hasActiveHitlGate())) {
+      if (goal.pause.value || !canSteer() || (delivery && hasActiveHitlGate())) {
         removePendingSteer(messageId);
         throw new Error(STEER_BLOCKED_MESSAGE);
       }
@@ -2188,7 +2245,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
               return item;
             }
           }
-          if (!canFallback()) {
+          if (goal.pause.value || !canFallback()) {
             throwIfFallbackGenerationFailed();
             removePendingSteer(messageId);
             return item;
@@ -2262,7 +2319,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     url,
     config,
   }: ISteerParams): Promise<ISteerItem> => {
-    if (!canSteer()) throw new Error(STEER_BLOCKED_MESSAGE);
+    if (goal.pause.value || !canSteer()) throw new Error(STEER_BLOCKED_MESSAGE);
     if (goalSteer) {
       goal.assertTarget(sessionCode, goalSteer);
       if (goalSteer.mode === 'enable') property = { ...property, goal_mode: true };
@@ -2312,8 +2369,16 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
   const retrySteer = async (task: ISteerExecutionTask, delivery: SteerDelivery): Promise<void> => {
     const steers = transcript()?.steers;
     const { sessionCode } = task;
-    if (!steers?.active(delivery) || delivery.sending || !isSameActiveSession(sessionCode) ||
-      !canSteer() || hasActiveHitlGate() || !delivery.row.steerFailure) return;
+    if (
+      goal.pausePending.value ||
+      !steers?.active(delivery) ||
+      delivery.sending ||
+      !isSameActiveSession(sessionCode) ||
+      !canSteer() ||
+      hasActiveHitlGate() ||
+      !delivery.row.steerFailure
+    )
+      return;
     const turn = activeTurnId;
     delivery.sending = true;
     try {
@@ -2405,6 +2470,7 @@ export const useAgent = (mediator: IMediatorModule, protocol: ISSEProtocol) => {
     controlGoal,
     observability,
     isInfoLoading,
+    awaitingGoal,
     isChatting,
     models,
     isModelsLoading,

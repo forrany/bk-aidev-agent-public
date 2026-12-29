@@ -46,24 +46,43 @@ const content = (statuses: GoalStepStatus[], changes: Partial<GoalContent> = {})
 });
 
 describe('目标进度与串行确认', () => {
-  it.each<[GoalStepStatus[], GoalContent['goal_status'], boolean, null | number, boolean]>([
+  it.each<[GoalStepStatus[], GoalContent['goal_status'], boolean, null | number, boolean, boolean?]>([
     [[], 'running', false, null, false],
-    [['pending', 'pending'], 'running', false, null, false],
+    [['pending', 'pending'], 'running', false, 1, false],
+    [['pending', 'pending'], 'paused', false, 1, false],
+    [['pending'], 'paused', true, 1, true],
+    [['completed', 'pending'], 'running', false, null, false],
+    [['completed', 'pending'], 'paused', false, null, false],
+    [['pending', 'skipped'], 'paused', true, null, true],
+    [['paused', 'running', 'running'], 'paused', false, 2, false],
+    [['paused', 'pending', 'paused'], 'running', false, 3, false],
     [['completed', 'running', 'pending', 'pending'], 'running', false, 2, false],
     [['completed', 'paused', 'pending', 'pending'], 'paused', true, 2, true],
     [['completed', 'paused', 'pending'], 'paused', false, 2, false],
     [[], 'paused', true, null, true],
     [['completed', 'skipped', 'running'], 'running', false, 3, false],
     [['paused', 'running'], 'running', true, 2, false],
-    [['completed', 'completed'], 'running', false, null, false],
+    [['completed', 'completed'], 'running', false, null, false, true],
+    [['completed'], 'running', true, null, false, true],
+    [['completed', 'skipped'], 'running', false, null, false],
+    [['completed'], 'paused', true, null, true],
+    [['completed'], 'failed', false, null, false],
+    [['completed'], 'cancelled', false, null, false],
     [['completed', 'failed', 'pending'], 'failed', false, null, false],
     [['running'], 'cancelled', true, null, false],
     [['completed'], 'completed', false, null, false],
-  ])('%j %s interrupt=%s', (statuses, goal_status, interrupt, current, waiting) => {
-    expect(selectGoalProgress(content(statuses, { goal_status }), interrupt)).toMatchObject({
+    [['pending'], 'completed', false, null, false],
+    [['pending'], 'cancelled', false, null, false],
+    [['pending'], 'failed', false, null, false],
+  ])('%j %s interrupt=%s', (statuses, goal_status, interrupt, current, waiting, showCompletedCount = false) => {
+    const goal = content(statuses, { goal_status });
+    expect(selectGoalProgress(goal, interrupt)).toMatchObject({
       total: statuses.length,
       current,
+      currentTaskId: current === null ? null : goal.tasks[current - 1].task_id,
+      showCompletedCount,
       waiting,
     });
+    expect(goal.tasks.map(task => task.status)).toEqual(statuses);
   });
 });

@@ -24,6 +24,7 @@
  * IN THE SOFTWARE.
  */
 
+export * from './goal-property';
 export * from './trace-id';
 export * from './type';
 export * from './use-message';

@@ -69,7 +69,8 @@
     if (key === '已完成' || key === '已停止') {
       const goal = latestGoalActivity(props.messages);
       if (goal?.content.goal_status === 'paused') {
-        return goalStatusLabel(hasPendingMessageInterrupt(replies) ? 'waiting' : 'paused');
+        if (hasPendingMessageInterrupt(replies)) return goalStatusLabel('waiting');
+        if (key === '已完成') return goalStatusLabel('paused');
       }
       if (goal?.content.goal_status === 'failed') return goalStatusLabel('failed');
     }

@@ -19,16 +19,21 @@
       type="button"
       @keydown.esc.stop="tip?.hide()"
     >
-      <span
-        v-if="running"
-        aria-hidden="true"
-        class="ai-goal-progress-spinner"
-      />
-      {{
-        t('第 {current} / {total} 步')
-          .replace('{current}', String(progress.current))
-          .replace('{total}', String(progress.total))
-      }}
+      <template v-if="progress.showCompletedCount">
+        {{ t('已完成 {total} / {total}').replaceAll('{total}', String(progress.total)) }}
+      </template>
+      <template v-else>
+        <span
+          v-if="running"
+          aria-hidden="true"
+          class="ai-goal-progress-spinner"
+        />
+        {{
+          t('第 {current} / {total} 步')
+            .replace('{current}', String(progress.current))
+            .replace('{total}', String(progress.total))
+        }}
+      </template>
     </button>
     <template #content>
       <GoalTaskList

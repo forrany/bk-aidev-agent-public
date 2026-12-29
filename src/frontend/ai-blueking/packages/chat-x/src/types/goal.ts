@@ -51,6 +51,8 @@ export type GoalTarget =
 
 export interface GoalView {
   current: GoalTarget | null;
+  /** 本地暂停展示只属于当前执行，目标状态仍取 current。 */
+  pause?: { unconfirmed?: boolean };
   /** 执行更换时使打开的确认框失效，不能用上一轮的确认控制新执行。 */
   runId?: string;
   onAction?: (action: GoalAction<GoalTarget>) => ReturnType<OnGoalAction>;
@@ -79,5 +81,5 @@ export type GoalDraft = {
   | { entry: 'shortcut'; shortcut: Shortcut }
 );
 
-/** 返回 false 或抛错保留本次输入。回调完成只影响编辑界面，目标内容始终取自 messages。 */
+/** 编辑提交后仅临时展示新正文，操作仍绑定原目标。返回 false 或抛错时撤销本次展示并保留输入。 */
 export type OnGoalAction = (action: GoalAction) => boolean | Promise<boolean | void> | void;

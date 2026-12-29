@@ -7,17 +7,19 @@
  * 蓝鲸智云PaaS平台 (BlueKing PaaS) is licensed under the MIT License.
  */
 
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import type { ComputedRef, Ref } from 'vue';
 
 import { isAgentCapabilityEnabled, isMsgObservabilityEnabled, isSessionSteerEnabled } from '@blueking/chat-helper';
 import { MessageStatus, MessageToolsStatus } from '@blueking/chat-x';
 
+import { buildMenuSources } from '../../utils';
+import { type MessageToolsState, useMessageTools } from './use-message-tools';
+import { usePausedMessages } from './use-paused-messages';
+
 import type { ChatBusinessManager } from '../../manager/business/chat-business-manager';
 import type { SessionBusinessManager } from '../../manager/business/session-business-manager';
 import type { ShortcutManager } from '../../manager/business/shortcut-manager';
-import { buildMenuSources } from '../../utils';
-import { type MessageToolsState, useMessageTools } from './use-message-tools';
 import type { IChatHelper, IHostResourceItem, IHostSkillItem } from '../../types';
 import type { ChatBotProps } from '../types';
 import type { ChatFeatures, IInputMenuItem, IToolBtn, Message, Shortcut, SteerPendingItem } from '@blueking/chat-x';
@@ -63,14 +65,26 @@ export function useChatbotState(params: UseChatbotStateParams): UseChatbotStateR
   } = params;
 
   const agent = computed(() => (props.chatHelper ?? chatHelper.value)?.agent);
-  const messageStatus = computed(() => agent.value?.isChatting?.value ? MessageStatus.Streaming : MessageStatus.Complete);
+  const pausing = computed(() => agent.value?.goal?.pausePending?.value);
+  const messageStatus = computed(() => {
+    if (pausing.value) return MessageStatus.Disabled;
+    return agent.value?.isChatting?.value ? MessageStatus.Streaming : MessageStatus.Complete;
+  });
+  // 内建和外部 helper 都可能直接结束流，不能只在普通 stopGeneration 中复位。
+  watch(
+    [chatBusinessManager, messageStatus],
+    ([manager, status]) => {
+      if (manager?.isGenerating) manager.isGenerating.value = status === MessageStatus.Streaming;
+    },
+    { flush: 'sync', immediate: true },
+  );
 
   const pendingSteers = computed<SteerPendingItem[]>(() => {
     return (agent.value?.pendingSteers?.value ?? []) as SteerPendingItem[];
   });
 
   const messageToolsStatus = computed(() => {
-    return messageStatus.value === MessageStatus.Streaming ? MessageToolsStatus.Disabled : undefined;
+    return messageStatus.value !== MessageStatus.Complete ? MessageToolsStatus.Disabled : undefined;
   });
 
   const agentInfo = computed(() => agent.value?.info.value);
@@ -87,6 +101,7 @@ export function useChatbotState(params: UseChatbotStateParams): UseChatbotStateR
     const info = agentInfo.value;
     const isClaw = isClawAgent.value;
     return {
+      stopGeneration: !agent.value?.awaitingGoal?.value,
       sessionSteer: isSessionSteerEnabled(info) && props.enableSteer !== false,
       sessionFork: isAgentCapabilityEnabled(info, 'sessionFork'),
       messageEdit: isAgentCapabilityEnabled(info, 'messageEdit') && !isClaw,
@@ -101,7 +116,8 @@ export function useChatbotState(params: UseChatbotStateParams): UseChatbotStateR
   const messageTools = useMessageTools(props, chatFeatures, agent);
 
   // TODO: IMessage (chat-helper) 和 Message (chat-x) 类型需要统一
-  const messages = computed(() => (chatBusinessManager.value?.messages.value ?? []) as Message[]);
+  const rows = computed(() => (chatBusinessManager.value?.messages.value ?? []) as Message[]);
+  const messages = usePausedMessages(rows, () => props.chatHelper ?? chatHelper.value);
   const isMessagesLoading = computed(() => chatBusinessManager.value?.isMessagesLoading.value ?? false);
   const isGenerating = computed(() => chatBusinessManager.value?.isGenerating.value ?? false);
   // const stopLoading = computed(() => chatBusinessManager.value?.isStopLoading.value ?? false);

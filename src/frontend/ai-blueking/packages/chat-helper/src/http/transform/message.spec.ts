@@ -227,4 +227,93 @@ describe('goal activity message transform', () => {
     expect((local.content as IGoalContent).goal_content).toBe('');
     expect(local.content).toEqual(taskGroupContent);
   });
+
+  it('reads paused session_contents activity: object content, extra null, message_id in builtin_property', () => {
+    const content: IGoalContent = {
+      goal_id: '57f25a7a00e442cb825ef1feb0245825',
+      goal_version: 1,
+      revision: 3,
+      source_message_id: '9aa569520c6643b1893d82cc627bebb0',
+      goal_content: '帮我制定一个减肥计划，要减肥 20 斤， 并把结论写入 PV',
+      goal_status: GoalStatus.Paused,
+      tasks: [
+        {
+          task_id: 'task_667e657696c5',
+          subject: '制定减重20斤的减肥计划',
+          description: '根据通识知识制定一份可执行的减重20斤（10kg）计划，包含周期、饮食、运动、作息与监测指标',
+          status: GoalStepStatus.Pending,
+          active_form: '正在制定减肥计划',
+        },
+        {
+          task_id: 'task_d6206ea1b53d',
+          subject: '将减肥计划结论写入 PV',
+          description: '使用 file-kit 技能把减肥计划结论写入 PV（STORAGE_PATH/session 下），并确认文件可读',
+          status: GoalStepStatus.Pending,
+          active_form: '正在写入 PV',
+        },
+      ],
+    };
+    const local = transferMessageApi2Message({
+      id: 155414632,
+      role: MessageRole.Activity,
+      content: { ...content, run_id: '920d83d23f814aebaaf4f8e483f39532' },
+      status: 'success',
+      property: {
+        extra: null,
+        builtin_property: { message_id: '5497c3417c3b40a386298ec85c15c80a', type: 'goal' },
+      },
+      activity_type: ActivityType.Goal,
+      session_code: 'new_session_1798448694174',
+    } as unknown as IActivityMessageApi) as IActivityMessage;
+
+    expect(local.messageId).toBe('5497c3417c3b40a386298ec85c15c80a');
+    expect(local.activityType).toBe(ActivityType.Goal);
+    expect(local.status).toBe(MessageStatus.Complete);
+    expect(local.content).toMatchObject(content);
+  });
+});
+
+describe('session_content goal_mode lives in property.extra', () => {
+  const context = [{ __key: 'env', __value: 'prod' }];
+
+  it('writes extra.goal_mode and keeps extra.context, without a top-level goal_mode', () => {
+    const result = transferMessage2MessageApi({
+      ...baseApi,
+      messageId: 'msg-1',
+      content: '整理周报',
+      property: { goal_mode: true, extra: { context, cite: '引用' } },
+    } as unknown as IMessage);
+
+    expect(result.property).toEqual({ extra: { context, cite: '引用', goal_mode: true } });
+    expect(result.property).not.toHaveProperty('goal_mode');
+  });
+
+  it('parses a platform response that only has extra.goal_mode', () => {
+    const response = {
+      ...baseApi,
+      content: '整理周报',
+      property: { extra: { context, goal_mode: true } },
+    } as IMessageApi;
+    expect(response.property).not.toHaveProperty('goal_mode');
+    expect(response.property?.extra).toMatchObject({ context, goal_mode: true });
+
+    const local = transferMessageApi2Message(response);
+    expect(local.property?.extra).toMatchObject({ context, goal_mode: true });
+    expect(local.property?.goal_mode).toBe(true);
+  });
+
+  it('round-trips extra.goal_mode on the request and the echoed response', () => {
+    const request = transferMessage2MessageApi({
+      ...baseApi,
+      messageId: 'msg-1',
+      content: '整理周报',
+      property: { goal_mode: true, extra: { context } },
+    } as unknown as IMessage);
+    expect(request.property).toEqual({ extra: { context, goal_mode: true } });
+    expect(request.property).not.toHaveProperty('goal_mode');
+
+    const echoed = transferMessageApi2Message({ ...request, id: 1, message_id: 'source' } as IMessageApi);
+    expect(echoed.property?.extra).toMatchObject({ context, goal_mode: true });
+    expect(echoed.property?.goal_mode).toBe(true);
+  });
 });
